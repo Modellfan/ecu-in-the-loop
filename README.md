@@ -64,7 +64,7 @@ are blocked for everybody.
 
 ## Your own ECU
 
-A profile is a folder with `profile.json` (variants, DIDs, trouble codes, routines, checks; optional `known_frames`, `pins`, `tips`), `start.dbc` and scripts in `scripts/emulation`, `scripts/scenario` and `scripts/diagnostic`.
+A profile is a folder with `profile.json` (variants, DIDs, trouble codes, routines, checks; optional `known_frames`, `crc`, `pins`, `tips`), `start.dbc` and scripts in `scripts/emulation`, `scripts/scenario` and `scripts/diagnostic`.
 A project starts as a copy of them and then has its own DBC, scripts, findings and runs.
 Copy `profiles/demo` to `private/profiles/<id>`; `private/` is ignored by Git. `tools/build_catalogue.py` builds a profile
 from ODX/MCD databases you already have, see [docs/extraction.md](docs/extraction.md).

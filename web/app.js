@@ -48,7 +48,7 @@ let live = null, defs = null, view = sessionStorage.view || "main", sub = "Measu
 const state = () => live.state;
 
 // Shared: project, connection and access ------------------------------------
-const ACCESS = { listen: ["Listen only", "No frame is sent."], read: ["Read only", "Only UDS services that read. Writing is refused, even by mistake."], full: ["Full access", "Runs, control and output tests. Writing UDS services ask first."] };
+const ACCESS = { listen: ["Listen only", "The app only listens. It sends no message, neither for diagnosis nor for the vehicle. Some CANable firmware still acknowledges frames of others."], read: ["Read only", "The app may ask the ECU by diagnosis: identification, values, fault memory. It cannot change anything and sends no vehicle messages."], full: ["Full access", "Emulator, sliders and output tests may also send, so the ECU can react, for example with sound. Diagnostic services that write still ask first."] };
 let ports = [], busy = "", scripts = null;
 const lines = (l) => h("ul", {}, l.map((x) => h("li", {}, x)));
 const pick = (label, options, value, change, props = {}) => { const el = h("select", { "aria-label": label, ...props, onchange: guard(() => change(el.value)) }, options.map(([v, t]) => h("option", { value: v, selected: v === (value ?? "") }, t))); return el; };
@@ -85,7 +85,7 @@ function accessNote(need, what) {
   const s = state(); if (s.mode === need || s.mode === "full") return null;
   return h("section", { class: "card note" }, h("div", { class: "row" }, h("span", { style: "flex:1" }, h("b", {}, ACCESS[s.mode][0] + ". "), what), h("button", { onclick: () => changeAccess(need) }, need === "read" ? "Allow reading" : "Allow full access")));
 }
-const accessSwitch = () => { const s = state(); return h("div", { class: "row choice access", role: "group", "aria-label": "Access" }, Object.entries(ACCESS).map(([m, [label, text]]) => h("button", { class: m === s.mode && "active", title: text, "aria-pressed": String(m === s.mode), disabled: Boolean(busy) || s.loop?.state === "running", onclick: () => m !== s.mode && changeAccess(m) }, label))); };
+const accessSwitch = () => { const s = state(); return h("div", { class: "row choice access", role: "group", "aria-label": "Access" }, Object.entries(ACCESS).map(([m, [label, text]]) => h("button", { class: `tipped${m === s.mode ? " active" : ""}`, "data-tip": text, "aria-description": text, "aria-pressed": String(m === s.mode), disabled: Boolean(busy) || s.loop?.state === "running", onclick: () => m !== s.mode && changeAccess(m) }, label))); };
 const variantPick = () => { const s = state(); return pick("Variant", s.variants.map((x) => [x.id, x.name]), s.variant, async (v) => { await api("POST", "/variant/" + v); await reload(); }); };
 const configure = async (change) => { live.state = await api("PATCH", "/project", change); };
 

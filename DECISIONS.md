@@ -71,3 +71,7 @@ Owner wants ticks on verified messages. A filled tick needs a measurement on the
 
 ### DEC-020 – Run, Hold, Stop and the connection live in the header
 Owner, 2026-12. They are symbols and in reach on every page. The connection symbol shows simulation or real hardware and opens the choice of the interface.
+
+### DEC-021 – Checksum tables belong to the profile
+Asked for by the owner, 2026-12: every emulation script gets counter and checksum. The emulator fills byte 0 from `crc` in the profile, a script can replace it or
+switch it off with `crc=False` to try a wrong one.

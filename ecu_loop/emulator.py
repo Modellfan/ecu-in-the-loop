@@ -59,6 +59,7 @@ class Net:
         self._function = ""
         self.t = 0.0
         self.state = {}
+        self.crc = {}
         self.sent = {}
         self.messages = set()
         self.overrides = {}
@@ -131,7 +132,8 @@ class Net:
     def send(self, message, *, crc=None, **signals):
         """Encodes with the DBC revision of this run. Signals not mentioned are 0.
 
-        `crc` is an optional function bytes -> int that fills byte 0.
+        Byte 0 gets the checksum the profile knows for this message. `crc` replaces it with a function bytes -> int,
+        crc=False leaves the byte as given, for example to try a wrong checksum.
         """
         m = self._db.get_message_by_name(message)
         unknown = signals.keys() - {s.name for s in m.signals}
@@ -147,6 +149,7 @@ class Net:
         signals = signals | staged | manual
         rest = {s.name: idle(s) for s in m.signals if s.name not in signals}
         data = bytearray(m.encode(rest | signals, strict=False, scaling=True))
+        crc = self.crc.get(message) if crc is None else crc
         if crc:
             data[0] = crc(bytes(data))
         by = f" · scenario: {', '.join(sorted(staged.keys() - manual.keys()))}" if staged.keys() - manual.keys() else ""
@@ -223,7 +226,7 @@ def preview(kind, script, db, points=160):
 def manual_script(db):
     """Keeps every message of the DBC alive with idle values until stopped. Only the manual controls change them.
 
-    Checksums stay 0 here. If the ECU verifies them, provide a run script named "manual" instead.
+    Checksums are filled in for the messages the profile has a table for.
     """
     def task(m):
         values = {s.name: idle(s) for s in m.signals if not automatic(s.name)}
@@ -240,8 +243,9 @@ def manual_script(db):
 
 
 class Emulator:
-    def __init__(self, bus, db, rev, script, scenario=None):
+    def __init__(self, bus, db, rev, script, scenario=None, crc=None):
         self.net = Net(bus, db, rev, script.name)
+        self.net.crc = crc or {}
         self.script, self.scenario, self.bus = script, scenario, bus
         self.duration = (scenario or script).duration
         # the scenario comes first, so that a frame due at the same moment already carries its values

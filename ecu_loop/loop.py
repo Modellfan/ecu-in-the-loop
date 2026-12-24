@@ -3,6 +3,7 @@ import math
 import threading
 import time
 
+from .crc import tables
 from .diag_script import Diag, DiagRunner
 from .emulator import Emulator, idle
 
@@ -11,7 +12,7 @@ class LoopRun:
     def __init__(self, bus, diagnostics, profile, db, rev, script, actor, note="", *, scenario=None, diagnostic=None, allowed=(), ended=None, tools=None):
         self.bus, self.diag, self.checks = bus, diagnostics, [c for c in profile.data.get("checks", []) if profile.did(c["did"])]
         self.actor, self.rev, self.script, self.scenario, self.diagnostic = actor, rev, script, scenario, diagnostic
-        self.emulator = Emulator(bus, db, rev, script, scenario)
+        self.emulator = Emulator(bus, db, rev, script, scenario, tables(profile.data))
         self.tools = tools
         duration = self.emulator.duration = min(self.emulator.duration, float(getattr(diagnostic.module, "DURATION", math.inf)) if diagnostic else math.inf)
         self._report = {"state": "running", "actor": actor, "note": note, "script": script.name, "script_sha256": script.sha256,
