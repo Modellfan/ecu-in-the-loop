@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt
 
 from .app import ROOT, App
 from .bus import serial_ports
@@ -47,6 +47,17 @@ class Bench(BaseModel):
 
 class Decision(BaseModel):
     approve: bool
+
+
+class Question(BaseModel):
+    text: str
+    confirm: bool = False
+    unit: str | None = None
+    choices: list[str] | None = None
+
+
+class Answer(BaseModel):
+    value: StrictBool | StrictInt | StrictFloat | str | None = None
 
 
 class Commit(BaseModel):
@@ -303,6 +314,14 @@ def create(app, human_token, agent_token, earlier=()):
     @api.post("/api/loop/hold")
     def loop_hold(body: Decision, who=Depends(actor)):
         return app.hold(who, body.approve)
+
+    @api.post("/api/loop/questions")
+    def question(body: Question, who=Depends(actor)):
+        return app.ask(who, body.text, body.unit, body.choices, body.confirm)
+
+    @api.post("/api/loop/questions/{number}")
+    def answer(number: int, body: Answer, _=Depends(human)):
+        return app.answer(number, body.value)
 
     @api.delete("/api/loop")
     def loop_stop(_=Depends(actor)):

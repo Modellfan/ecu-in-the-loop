@@ -431,6 +431,20 @@ class App:
                 raise ValueError("No run is active")
             return self.run.hold(actor, on)
 
+    def ask(self, actor, text, unit=None, choices=None, confirm=False):
+        """A question of an agent to the human during a run. Does not wait, the answer appears in the report."""
+        with self.lock:
+            if not self.run or not self.run.running:
+                raise ValueError("Start a run first")
+            self._check_agent(actor)
+            q = self.run.prompts.ask(actor, self.run.emulator.net.t, text, confirm=confirm, unit=unit, choices=choices)
+            return {"id": q["id"], "waiting": True}
+
+    def answer(self, number, value):
+        if not self.run or not self.run.running:
+            raise ValueError("No run is active")
+        return self.run.prompts.answer(number, value)
+
     def set_signals(self, actor, values):
         with self.lock:
             if not self.run or not self.run.running:

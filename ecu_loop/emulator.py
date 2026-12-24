@@ -18,6 +18,14 @@ A scenario works with any emulation script that sends the messages it names:
         net.sending("Motion", net.t < 10)
 
 Who wins: signals set by hand, then the scenario, then the emulation script. On hold `net.t` stands still and messages keep running.
+
+Both kinds of script can ask the human. The time stands still until the answer, messages keep running:
+
+    @every(20)
+    def drive(net):
+        if net.confirm("Press the sound button once"):      # None while waiting, then True or False
+            net.set("Drive.MotorSpeed", 2000)
+        amps = net.ask("Current of the power supply", unit="mA")  # None while waiting or if skipped
 """
 import hashlib
 import heapq
@@ -58,6 +66,7 @@ class Net:
         self._counters = {}
         self._function = ""
         self.t = 0.0
+        self.asker = lambda key, text, confirm=False, unit=None, choices=None: True if confirm else choices[0] if choices else 0.0 if unit is not None else ""
         self.state = {}
         self.crc = {}
         self.sent = {}
@@ -79,6 +88,14 @@ class Net:
     def step(self, *points):
         """Steps: each value holds from the given time on."""
         return [v for t, v in points if t <= self.t or t == points[0][0]][-1]
+
+    def confirm(self, text):
+        """Asks the human to do something. None while waiting, then True for done or False for not done."""
+        return self.asker(self._function, text, confirm=True)
+
+    def ask(self, text, unit=None, choices=None):
+        """Asks the human for a value: a number if a unit is given, one of `choices`, otherwise a text. None while waiting or if skipped."""
+        return self.asker(self._function, text, unit=unit, choices=choices)
 
     def counter(self, name, modulo=16):
         value = self._counters.get(name, 0)

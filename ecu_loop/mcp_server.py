@@ -90,7 +90,8 @@ def run_loop(script: str, note: str, scenario: str | None = None, diagnostic: st
 
 @mcp.tool()
 def loop_report() -> dict | None:
-    """Result of the active or last run. sounds: when a sound started or stopped and what was sent at that moment, while a microphone records."""
+    """Result of the active or last run. sounds: when a sound started or stopped and what was sent at that moment, while a microphone records.
+    prompt: a question waiting for the human. answers: what the human answered."""
     return call("GET", "/loop")
 
 
@@ -98,6 +99,14 @@ def loop_report() -> dict | None:
 def loop_hold(on: bool) -> dict:
     """on=True freezes the scenario while messages keep running, on=False continues."""
     return call("POST", "/loop/hold", {"approve": on})
+
+
+@mcp.tool()
+def ask_human(text: str, confirm: bool = False, unit: str | None = None, choices: list[str] | None = None) -> dict:
+    """Asks the human at the bench during a run, in a dialog. confirm=True: to do something by hand ("Press the button"), answered with done or not done.
+    unit: a number is wanted, e.g. "mA". choices: one of these. Otherwise a text. Returns at once: the answer appears under answers in loop_report.
+    Until then the time of the scripts stands still, messages keep running."""
+    return call("POST", "/loop/questions", {"text": text, "confirm": confirm, "unit": unit, "choices": choices})
 
 
 @mcp.tool()

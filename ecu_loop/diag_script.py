@@ -15,6 +15,11 @@
     def finish(diag):               # after the last message
         diag.faults()
 
+A script can ask the human to do something by hand or to read off a value. It waits, messages keep running, the time stands still:
+
+        if diag.confirm("Switch the ECU on"):               # True for done, False for not done
+            amps = diag.ask("Current consumption", unit="mA")  # None if skipped
+
 DURATION limits the run, for example 0 if everything happens in start().
 
 Requests run one after the other. If an answer takes longer than the raster, the missed calls are skipped.
@@ -125,6 +130,18 @@ class Diag:
     def compare(self):
         """Reads back the signals named in the project's checks and compares them with what was sent."""
         self._run.compare()
+
+    def confirm(self, text):
+        """Asks the human to do something and waits. True for done, False for not done."""
+        return self._run.ask("diagnostic script", text, confirm=True)
+
+    def ask(self, text, unit=None, choices=None):
+        """Asks for a value and waits: a number if a unit is given, one of `choices`, otherwise a text. None if skipped."""
+        return self._run.ask("diagnostic script", text, unit=unit, choices=choices)
+
+    def wait(self, seconds):
+        """Waits, but ends at once when the run is stopped."""
+        self._run.wait(seconds)
 
     def note(self, text):
         """Writes a line into the log of the run."""

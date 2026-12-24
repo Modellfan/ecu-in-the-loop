@@ -20,6 +20,8 @@ Tested against a built-in virtual ECU (`profiles/demo`, fictional). **Not yet te
 | Runs | Every run with setup, result, charts and full log, next to what was read by hand. Load the setup of an old run again, export as CSV |
 | Project | Everything a run is built from: ECU definitions, interface, DBC revisions (bit layout with live values, origin and check of every message, text, history), live bus, scripts and findings with source and confidence |
 
+A script can also ask **you**: "Switch the ECU on", "How much current does it draw?". A dialog appears, the run waits for your answer and keeps it in the log. See `by_hand` in the demo project.
+
 The microphone of the computer is the first of the **instruments** on the Main page. It records every run, whoever started it, and shows when there was sound,
 which tone, and which signals it follows. *Test* checks it without a run. Recordings stay in the project folder on your computer.
 

@@ -149,13 +149,44 @@ async function main() {
 }
 let lastRun = "", drawnRunning = false;
 // Run, Hold and Stop in the header
+// A script or an agent asks for something to be done by hand or for a value. The run waits for the answer.
+let promptId = null;
+function showPrompt(q) {
+  const d = $("prompt"), key = q && `${state().loop.session}/${q.id}`;
+  if (key && key === promptId) { if (!d.open) d.showModal(); return; }
+  if (!key && !promptId) return;
+  promptId = key; document.title = key ? "● Your turn · ECU-in-the-Loop" : "ECU-in-the-Loop";
+  if (!key) { d.close(); return; }
+  const answer = (value) => guard(async () => { await api("POST", `/loop/questions/${q.id}`, { value: typeof value === "function" ? value() : value }); });
+  const input = q.kind === "number" ? h("input", { inputmode: "decimal", autocomplete: "off", "aria-labelledby": "prompt-text" }) : q.kind === "text" ? h("textarea", { style: "min-height:80px;white-space:normal", "aria-labelledby": "prompt-text" }) : null;
+  const read = () => { const t = input.value.trim(); if (q.kind === "text") return t; const n = Number(t.replace(",", ".")); if (!t || !Number.isFinite(n)) throw new Error("Enter a number"); return n; };
+  const send = answer(read); if (q.kind === "number") input.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+  d.replaceChildren(h("div", {}, h("small", { class: "muted" }, `Your turn · asked by the ${who(q.actor)}`), h("h2", { id: "prompt-text" }, q.text),
+    input && h("label", {}, q.unit || (q.kind === "text" ? "Answer" : "Value"), input), q.kind === "choice" && h("div", { class: "choices" }, q.choices.map((c) => h("button", { onclick: answer(c) }, c))),
+    h("div", { class: "row end" }, h("button", { class: "stop", onclick: guard(() => api("DELETE", "/loop")) }, "Stop run"), h("button", { onclick: answer(q.kind === "confirm" ? false : null) }, q.kind === "confirm" ? "Not done" : "Skip"),
+      q.kind === "confirm" ? h("button", { class: "primary", onclick: answer(true) }, "Done") : input && h("button", { class: "primary", onclick: send }, "Save"))));
+  if (d.open) d.close(); d.showModal(); input?.focus();
+}
+$("prompt").addEventListener("cancel", (e) => e.preventDefault());
+const answered = (a) => a.kind === "confirm" ? badge(a.answer ? "done" : "not done", a.answer ? "ok" : "warn") : a.answer == null ? badge("skipped") : `${fmt(a.answer)}${a.unit ? ` ${a.unit}` : ""}`;
+const answersView = (l) => [h("h4", {}, "Done and read off by hand"), table(["Time", "Asked", "Answer"], l.map((a) => h("tr", {}, num(fmt(a.t) + " s"), cell(a.text), cell(answered(a)))))];
+// The agent symbol: free, or behind bars while it may not use the bus
+const RAYS = [...Array(12)].map((_, i) => { const a = i * Math.PI / 6 + 0.13, r = i % 2 ? 8.6 : 10; return `M${(12 + 2.2 * Math.cos(a)).toFixed(2)} ${(12 + 2.2 * Math.sin(a)).toFixed(2)}L${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`; }).join("");
+function agentButton(s) {
+  const free = s.agent_allowed && (s.simulated || s.mode !== "listen"), listen = !s.simulated && s.mode === "listen", set = guard(async () => { live.state = await api("POST", "/agent-access", { approve: !s.agent_allowed }); header(true); });
+  const text = listen ? "Claude is locked out: with Listen only nobody may send" : free ? "Claude and other AI agents may use the bus. Click to lock them out" : "Claude and other AI agents are locked out: they can read logs but not use the bus. Click to let them";
+  return h("button", { class: `claude ${free ? "" : "locked"}`, title: text, "aria-label": free ? "AI agent: allowed" : "AI agent: locked out", "aria-pressed": String(free), onclick: () => listen ? toast(text) : free || s.simulated ? set() : ask("Let Claude use the bus?", s.mode === "full" ? "Claude and other AI agents may then start runs, change signals and ask the ECU on the real bus. Writing diagnostic requests still ask you first. A new connection locks them out again." : "Claude and other AI agents may then ask the ECU by diagnosis and start runs that send no vehicle messages. A new connection locks them out again.", "Allow", set) },
+    h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { class: "rays", d: RAYS }), !free && h("path", { class: "bars", d: "M3 4h18M3 20h18M6 4v16M10 4v16M14 4v16M18 4v16" })));
+}
 function updateRun() {
   const r = state().loop, on = r?.state === "running", endless = on && r.duration_s == null, hold = on && r.held;
+  document.querySelector(".topbar").classList.toggle("running", on); document.querySelector(".topbar").classList.toggle("held", Boolean(hold)); showPrompt(on ? r.prompt : null);
   const time = on && (r.activity ? `${r.activity} …` : `${fmt(r.t)} s${endless ? "" : ` of ${fmt(r.duration_s)} s`}`);
   $("run-state").replaceChildren(...(busy === "run" ? ["Starting …"] : r ? [`Run ${r.number} `, badge(on ? hold ? "on hold" : "running" : STATES[r.state][0], on ? hold ? "warn" : "info" : STATES[r.state][1]), on ? ` ${time}` : ""] : []));
   if (on && narrow.matches) $("subtitle").textContent = `Run ${r.number}: ${hold ? "on hold, " : ""}${time}`;
   $("run-progress").hidden = !on || endless || !r.duration_s; $("run-progress").value = on ? r.progress : 0;
   $("run-start").disabled = on || Boolean(busy); $("run-hold").disabled = !on || !r.scenario; $("run-stop").disabled = !on;
+  if (on && r.prompt) $("run-hold").disabled = true;
   const label = hold ? "Continue" : "Hold"; $("run-hold").title = hold ? label : "Hold: freezes the scenario, messages keep running"; $("run-hold").setAttribute("aria-label", label); $("run-hold").classList.toggle("active", Boolean(hold));
 }
 const narrow = matchMedia("(max-width:820px)");
@@ -172,7 +203,7 @@ function updateMain(force) {
   $("flow-received").textContent = `${received} message${received === 1 ? "" : "s"} received`;
   $("flow-faults").replaceChildren(...(faults ? [badge(`${faults.filter((d) => d.active).length} active faults`, faults.some((d) => d.active) ? "bad" : "ok"), ` ${faults.length} stored`] : ["ready"]));
   const x = on && !r.activity && r.duration_s ? r.t / r.duration_s * 200 : 0; document.querySelectorAll(".playhead").forEach((l) => { l.setAttribute("x1", x); l.setAttribute("x2", x); l.classList.toggle("on", x > 0); });
-  const key = JSON.stringify([r?.number, r?.state, r?.checks, r?.faults, r?.diagnostic_error, r?.error, r?.listen, r?.identify, r?.timeline, r?.sounds]);
+  const key = JSON.stringify([r?.number, r?.state, r?.checks, r?.faults, r?.diagnostic_error, r?.error, r?.listen, r?.identify, r?.timeline, r?.sounds, r?.answers]);
   if (key !== lastRun || force || !$("report").childElementCount) { $("report").replaceChildren(...(r ? [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `Result of run ${r.number}`), h("button", { onclick: noteObservation }, "Note observation")), reportView(r))] : [])); if (r && !on && (key !== lastRun || !$("charts").childElementCount)) loopCharts().catch((e) => toast(e.message)); lastRun = key; }
 }
 const STATES = { running: ["running", "info"], done: ["done", "ok"], error: ["error", "bad"], stopped: ["stopped", "warn"] };
@@ -389,6 +420,7 @@ function reportView(r) {
   return [h("p", {}, badge(...(r.held ? ["on hold", "warn"] : STATES[r.state])), ` ${[r.scenario, r.script === "silent" ? "nothing sent" : r.script].filter(Boolean).join(" on ")}, DBC r${r.dbc_rev}, started by ${who(r.actor)} `, r.simulated && evidence("simulated")), r.error && h("p", {}, badge("error", "bad"), " ", r.error), !r.error && r.diagnostic_error && h("p", {}, badge("error", "bad"), " ", r.diagnostic_error),
     r.not_sent?.length > 0 && h("p", {}, badge("no effect", "warn"), ` The scenario changes ${r.not_sent.join(", ")}, but the emulation script does not send it.`),
     r.identify && identifyView(r.identify), r.listen && listenView(r.listen), r.timeline?.length > 0 && timelineView(r.timeline), r.state === "running" && r.sounds?.length > 0 && [h("h4", {}, "When the sound changed"), soundChanges(r.sounds.slice(-20))],
+    r.answers?.length > 0 && answersView(r.answers),
     r.checks.length > 0 && table(["Signal", "Last sent", "Last read", "Largest deviation", "Ratio", "Result"], r.checks.map((c) => h("tr", {}, cell(c.signal, h("br"), h("small", { class: "muted mono" }, c.did)), num(fmt(c.sent)), num(fmt(c.read)), num(fmt(c.worst)), num(fmt(c.ratio)), cell(badge(c.ok ? "match" : c.text || "deviates", c.ok ? "ok" : "bad"))))),
     r.dtcs ? [list("New trouble codes", r.dtcs.new, "bad"), list("Gone", r.dtcs.gone, "ok"), list("Remaining", r.dtcs.remaining, "warn"), !r.dtcs.new.length && !r.dtcs.remaining.length && h("p", {}, badge("No trouble code stored", "ok"))] : r.state !== "running" && h("p", { class: "muted" }, r.diagnostic ? "The fault memory gave no answer." : "The fault memory was not read, no diagnostic script was chosen.")];
 }
@@ -716,7 +748,7 @@ function header(force) {
   if (force || shown !== shownBadges) { shownBadges = shown;  // not on every live update, or a click could hit a button that was just replaced
     $("badges").replaceChildren(h("button", { class: `connection ${s.simulated ? "info" : "bad"}`, title: `${s.simulated ? "Simulated session" : "Real hardware"}: ${s.adapter}. Click to change the connection`, "aria-label": `Connection: ${s.simulated ? "simulation" : "real hardware"}`, onclick: guard(chooseConnection) }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: s.simulated ? ICON.simulated : ICON.plug })), h("span", {}, s.simulated ? "Simulation" : "Hardware")), h("span", { class: "badge opt" }, ACCESS[s.mode][0]));
     if (s.adapter_error) $("badges").append(badge(s.adapter_error, "bad"));
-    if (!s.simulated && s.mode !== "listen") $("badges").append(h("button", { onclick: guard(async () => { live.state = await api("POST", "/agent-access", { approve: !s.agent_allowed }); header(true); }) }, s.agent_allowed ? "Lock agent" : "Allow agent")); }
+    $("badges").append(agentButton(s)); }
   const open = s.approvals.filter((a) => a.state === "pending"), key = JSON.stringify(open);
   if (force || key !== approvalKey) { approvalKey = key;
     $("approvals")?.replaceChildren(...open.map((a) => h("section", { class: "card approval" }, h("div", { class: "row" }, h("div", { style: "flex:1" }, h("b", {}, `${who(a.actor)} wants to write: `), mono(a.request), h("br"), h("span", { class: "muted" }, a.reason || "No reason given")),

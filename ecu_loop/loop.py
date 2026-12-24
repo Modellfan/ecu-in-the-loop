@@ -6,6 +6,7 @@ import time
 from .crc import tables
 from .diag_script import Diag, DiagRunner
 from .emulator import Emulator, idle
+from .prompts import Prompts
 
 
 class LoopRun:
@@ -14,12 +15,15 @@ class LoopRun:
         self.actor, self.rev, self.script, self.scenario, self.diagnostic = actor, rev, script, scenario, diagnostic
         self.emulator = Emulator(bus, db, rev, script, scenario, tables(profile.data))
         self.tools = tools
+        self.prompts, self._held_to_ask = Prompts(self._asking, self.log), False
+        self.emulator.net.asker = self._ask_from_script
+        self._asked = {}
         duration = self.emulator.duration = min(self.emulator.duration, float(getattr(diagnostic.module, "DURATION", math.inf)) if diagnostic else math.inf)
         self._report = {"state": "running", "actor": actor, "note": note, "script": script.name, "script_sha256": script.sha256,
                         "scenario": scenario and scenario.name, "diagnostic": diagnostic and diagnostic.name, "writes": sorted(allowed),
                         "dbc_rev": rev, "duration_s": duration if math.isfinite(duration) else None, "progress": 0.0, "t": 0.0, "held": False,
                         "activity": None, "timeline": [], "listen": None, "identify": None,
-                        "overrides": {}, "muted": [], "checks": [], "sounds": [], "faults": None, "dtcs": None, "simulated": bus.adapter.simulated}
+                        "overrides": {}, "muted": [], "checks": [], "sounds": [], "prompt": None, "answers": [], "faults": None, "dtcs": None, "simulated": bus.adapter.simulated}
         self._results = {}
         self._owner = {}
         self._first = None
@@ -33,7 +37,7 @@ class LoopRun:
     def report(self):
         net, r = self.emulator.net, self._report
         if r["state"] == "running":
-            r.update(t=round(net.t, 1), held=self.emulator.held, muted=sorted(net.muted | net.off),
+            r.update(t=round(net.t, 1), held=self.emulator.held, prompt=self.prompts.current, answers=self.prompts.answers, muted=sorted(net.muted | net.off),
                      progress=min(1.0, net.t / r["duration_s"]) if r["duration_s"] else 0.0,
                      diagnostic_error=self._runner.error if self._runner else None)
         return r
@@ -50,9 +54,34 @@ class LoopRun:
         self._thread.start()
 
     def hold(self, actor, on):
+        if self.prompts.current:
+            raise ValueError("The run waits for an answer")
         self.emulator.hold(on)
         self.log(actor, "hold" if on else "continue", t=round(self.emulator.net.t, 2))
         return self.report
+
+    def _asking(self, waiting):
+        """While a question is open the time of the scripts stands still, messages keep running."""
+        if waiting and self.emulator.running and not self.emulator.held:
+            self.emulator.hold(True)
+            self._held_to_ask = True
+        elif not waiting and self._held_to_ask:
+            self._held_to_ask = False
+            self.emulator.hold(False)
+
+    def ask(self, actor, text, **how):
+        """For the diagnostic script: waits until the human has answered. Ends with the run."""
+        question = self.prompts.ask(actor, self.emulator.net.t, text, **how)
+        while not question["event"].wait(0.1):
+            if self._stop.is_set():
+                raise InterruptedError("The run was stopped before the answer")
+        return question["answer"]
+
+    def _ask_from_script(self, key, text, **how):
+        """For emulation and scenario, which must not wait: None until the answer is there. The same question is asked once."""
+        if (key, text) not in self._asked:
+            self._asked[key, text] = self.prompts.ask("scenario" if key.startswith("scenario ") else "emulation script", self.emulator.net.t, text, **how)
+        return self._asked[key, text].get("answer")
 
     def set_signals(self, actor, values):
         """Manual intervention on top of the running script. All or nothing: one bad value rejects the whole call."""
@@ -155,9 +184,10 @@ class LoopRun:
             error = f"{type(exc).__name__}: {exc}"
         finally:
             self.emulator.stop()
+            self.prompts.close()
             net = self.emulator.net
             wanted = {k.partition(".")[0] for k in net.scenario} | net.off
-            final = self.report | {"state": state, "error": error, "held": False, "activity": None, "timing": self.emulator.timing, "not_sent": sorted(wanted - net.messages)}
+            final = self.report | {"state": state, "error": error, "held": False, "prompt": None, "answers": self.prompts.answers, "activity": None, "timing": self.emulator.timing, "not_sent": sorted(wanted - net.messages)}
             if state == "done":
                 final["progress"] = 1.0
             self.log(self.actor, "run_end", **final)
