@@ -44,10 +44,67 @@ function ask(title, text, action, run, danger = false) {
   d.showModal();
 }
 
-let live = null, defs = null, view = "diagnostics", sub = "Measurements", sessionId = null, dbcRev = null, script = null, lastLoop = "";
+let live = null, defs = null, view = sessionStorage.view || "start", sub = "Measurements", sessionId = null, dbcRev = null, script = null, lastLoop = "";
 const answers = [];
 const state = () => live.state;
 
+// Start: the way from the cable to the fault memory --------------------------
+const ACCESS = { listen: ["Listen only", "No frame is sent."], read: ["Read only", "Only UDS services that read. Writing is refused, even by mistake."], full: ["Full access", "Emulator, control and output tests. Writing UDS services ask first."] };
+let ports = [], busy = "", chosen = {}, seconds = 5;
+async function connect(profile, port, mode) {
+  live.state = await api("POST", "/connect", { profile, port: port || null, mode });
+  dbcRev = script = sessionId = null; answers.length = 0;
+}
+// One long step at a time. The button says what is happening, a failure is shown and the page stays usable.
+const step = (name, run) => async () => { if (busy) return; busy = name; render(); try { await run(); } catch (e) { toast(e.message); } finally { busy = ""; await reload(); } };
+function changeAccess(mode) {
+  const s = state(), run = step("access", () => connect(s.profile, s.port, mode));
+  if (mode === "full" && !s.simulated) ask("Allow full access?", "The emulator may then send messages to the ECU. Only on an isolated test bench, never on a vehicle.", "Allow", run, true); else run();
+}
+function accessNote(need, what) {
+  const s = state(); if (s.mode === need || s.mode === "full") return null;
+  return h("section", { class: "card note" }, h("div", { class: "row" }, h("span", { style: "flex:1" }, h("b", {}, ACCESS[s.mode][0] + ". "), what), h("button", { onclick: () => changeAccess(need) }, need === "read" ? "Allow reading" : "Allow full access")));
+}
+async function start() {
+  ports = await api("GET", "/ports");
+  const s = state(), b = s.bench, listened = b.listen, read = b.read, real = !s.simulated, found = ports.filter((p) => p.can);
+  const wish = chosen.port ?? s.port ?? (s.picked ? "" : found[0]?.port ?? "");
+  // a fictional ECU has made-up CAN IDs, so it is never offered on a real bus
+  const usable = Object.entries(s.profiles).filter(([id]) => !wish || !s.fictional.includes(id)), want = chosen.profile ?? s.profile;
+  const ecu = usable.some(([id]) => id === want) ? want : usable[0]?.[0];
+  const profile = h("select", { "aria-label": "ECU", onchange: () => { chosen.profile = profile.value; render(); } }, usable.map(([id, name]) => h("option", { value: id, selected: id === ecu }, name)));
+  const port = h("select", { "aria-label": "Adapter", onchange: () => { chosen.port = port.value; render(); } }, h("option", { value: "" }, "Virtual ECU (practise)"), ports.map((p) => h("option", { value: p.port, selected: p.port === wish }, `${p.text} (${p.port})`)));
+  const connected = ecu === s.profile && (wish || null) === s.port && !s.adapter_error;
+  const now = busy ? 0 : !connected ? 1 : !listened ? 2 : !read?.identify.reachable ? 3 : 4;
+  const card4 = (n, title, state, ...body) => h("section", { class: `card step ${n === now ? "current" : ""}`, "aria-current": n === now && "step" }, h("div", { class: "row" }, h("span", { class: `dot ${state ? "done" : ""}`, "aria-hidden": "true" }, state ? "✓" : n), h("h3", { style: "flex:1;margin:0" }, title), state), h("div", { class: "step-body" }, body));
+  const button = (n, name, label, waiting, run) => h("button", { class: n === now && "primary", disabled: Boolean(busy) || !ecu || (n > 1 && !connected), onclick: step(name, run) }, busy === name ? waiting : label);
+  const secs = h("input", { type: "number", min: 1, max: 60, value: seconds, "aria-label": "Seconds to listen", style: "width:72px", onchange: () => { seconds = Math.min(60, Math.max(1, Number(secs.value) || 5)); } });
+  const go = (label, v, t) => h("button", { onclick: () => { view = v; if (t) sub = t; $("content").scrollTop = 0; render(); } }, label);
+  const i = read?.identify, d = read?.dtcs, active = d?.dtcs?.filter((x) => x.active).length;
+  return [
+    card4(1, "Connect", connected && badge(real ? "real bus" : "virtual ECU", real ? "ok" : "info"),
+      h("div", { class: "row fields" }, h("label", {}, "ECU", profile), h("label", {}, "Adapter", port), button(1, "connect", connected ? "Reconnect" : wish ? "Connect, listen only" : "Connect", "Connecting …", async () => { await connect(profile.value, port.value, port.value ? "listen" : "full"); chosen = {}; })),
+      !ecu && h("p", {}, "No profile for a real ECU yet. The README explains how to add one."),
+      !found.length && h("p", { class: "muted small" }, "No CANable found. Plug it in and open this page again, or practise with the virtual ECU."),
+      wish && h("details", {}, h("summary", {}, "Check before connecting"), h("ul", {}, ["The ECU is on an isolated bench, not in a vehicle.", "Supply from a bench power supply with current limit, common ground with the CANable.", "CAN high to CAN high, CAN low to CAN low. With power off, 60 ohm between them (120 ohm at both ends).", `Bit rate of this profile: ${(s.transport.bitrate || 500000) / 1000} kbit/s.`].map((x) => h("li", {}, x)))),
+      s.adapter_error && h("p", {}, badge(s.adapter_error, "bad")), connected && s.adapter_note && h("p", { class: "muted small" }, s.adapter_note + ".")),
+    card4(2, "Listen", listened && badge(`${fmt(listened.frames)} frames`, listened.frames ? "ok" : "warn"), h("p", { class: "muted" }, "Collects what the ECU sends on its own. The app sends no frame."),
+      h("div", { class: "row" }, button(2, "listen", listened ? "Listen again" : "Listen", `Listening for ${seconds} s …`, async () => { await api("POST", "/bench-check", { seconds, read: false }); }), secs, " seconds"),
+      listened?.hint && h("p", {}, listened.hint),
+      listened?.messages.length > 0 && table(["ID", "Name in DBC", "Cycle", "Count"], listened.messages.map((m) => h("tr", {}, cell(mono(hex(m.id, m.ext))), cell(m.name || h("span", { class: "muted" }, "unknown")), num(m.period_ms ? fmt(m.period_ms) + " ms" : "–"), num(fmt(m.count)))))),
+    card4(3, "Identify and read faults", i && badge(i.variant ? "variant found" : i.reachable ? "variant open" : "no answer", i.variant ? "ok" : "warn"),
+      h("p", { class: "muted" }, `Asks on ${s.transport.request_id} for identification and trouble codes. Only reading services are possible, nothing is written.`),
+      button(3, "read", s.mode === "listen" ? "Allow reading and read" : read ? "Read again" : "Read ECU", "Reading …", async () => { if (s.mode === "listen") await connect(s.profile, s.port, "read"); await api("POST", "/bench-check", { seconds: 0 }); }),
+      i && [h("p", {}, i.variant && [h("b", {}, i.variant), " "], read.simulated && evidence("simulated"), " ", i.hint), table(["Identifier", "Answer"], i.answers.map((a) => h("tr", {}, cell(a.name || "–", " ", h("small", { class: "muted mono" }, a.did)), cell(a.result === "positive" ? a.value || h("span", { class: "muted" }, "empty") : h("span", { class: "muted" }, a.text)))))],
+      d && [h("h4", {}, d.dtcs ? `${d.dtcs.length} trouble code${d.dtcs.length === 1 ? "" : "s"}, ${active} active` : `Fault memory: ${d.text}`), d.dtcs?.map(dtcView)],
+      read?.findings.length > 0 && h("p", { class: "muted small" }, `Logged with source as ${read.findings.join(", ")}. `, go("Open findings", "findings"))),
+    card4(4, "Go on", null, h("p", { class: "muted" }, "What this connection may do. You can change it at any time."),
+      h("div", { class: "row choice" }, Object.entries(ACCESS).map(([m, [label]]) => h("button", { class: m === s.mode && "active", "aria-pressed": String(m === s.mode), disabled: Boolean(busy) || !connected, onclick: () => m !== s.mode && changeAccess(m) }, label))), h("p", { class: "small" }, ACCESS[s.mode][1]),
+      h("label", { class: "row" }, "Variant ", (() => { const v = h("select", { onchange: guard(async () => { await api("POST", "/variant/" + v.value); await reload(); }) }, s.variants.map((x) => h("option", { value: x.id, selected: x.id === s.variant }, x.name))); return v; })()),
+      h("div", { class: "row", style: "margin-top:12px" }, go("Read measurements", "diagnostics", "Measurements"), go("Control signals", "control"), go("Run a script", "loop")))];
+}
+
+const dtcView = (d) => h("div", { class: "item" }, h("div", {}, h("b", {}, d.sae || d.code), " ", d.text || "No definition", h("br"), h("small", { class: "muted mono" }, `${d.code} · Status 0x${d.status.toString(16).toUpperCase().padStart(2, "0")}`)), badge(d.active ? "active" : "stored", d.active ? "bad" : "warn"));
 // Diagnostics ------------------------------------------------------------------
 async function uds(request, confirmed = false) {
   const r = await api("POST", "/uds", { request, confirmed });
@@ -57,12 +114,11 @@ async function uds(request, confirmed = false) {
   return r;
 }
 function answerView(r) {
-  const dtc = (d) => h("div", { class: "item" }, h("div", {}, h("b", {}, d.sae || d.code), " ", d.text || "No definition", h("br"), h("small", { class: "muted mono" }, `${d.code} · Status 0x${d.status.toString(16).toUpperCase().padStart(2, "0")}`)), badge(d.active ? "active" : "stored", d.active ? "bad" : "warn"));
   return h("div", { class: "item" }, h("div", {},
     h("small", { class: "muted" }, `${clock(r.t)} · ${who(r.actor)} · ${fmt(r.ms)} ms${r.name ? " · " + r.name : ""} `, r.simulated && evidence("simulated")),
     r.result !== "positive" && h("div", {}, badge(r.result === "timeout" ? "No response" : "Rejected", "bad"), " ", r.text),
     (r.fields || []).map((f) => h("div", {}, h("span", { class: "muted small" }, f.name), h("div", {}, h("span", { class: f.raw === f.value ? "mono" : "big" }, f.label ?? fmt(f.value)), " ", f.unit, " ", f.error && badge(f.error, "bad"), " ", evidence(f.status)))),
-    r.dtcs && (r.dtcs.length ? r.dtcs.map(dtc) : h("p", {}, "No trouble code stored.")),
+    r.dtcs && (r.dtcs.length ? r.dtcs.map(dtcView) : h("p", {}, "No trouble code stored.")),
     h("div", { class: "mono muted" }, "→ " + r.request), h("div", { class: "mono" }, "← " + (r.response || "none"))));
 }
 function diagnostics() {
@@ -70,22 +126,23 @@ function diagnostics() {
   for (const d of defs.dids) (groups[d.group] || groups.Measurements).push(d);
   const read = (d) => "22" + d.id.slice(2).padStart(4, "0");
   const confirm = (title, text, request, label) => ask(title, text, label, () => uds(request, true), true);
+  const locked = state().mode !== "full", mute = state().mode === "listen";
   let body;
   if (groups[sub]) body = card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `${groups[sub].length} identifier(s)`),
-    h("button", { onclick: guard(async () => { for (const d of groups[sub]) await uds(read(d)); }) }, "Read all")),
+    h("button", { disabled: mute, onclick: guard(async () => { for (const d of groups[sub]) await uds(read(d)); }) }, "Read all")),
     groups[sub].map((d) => h("div", { class: "item" }, h("div", {}, d.name, " ", evidence(d.status), h("br"), h("small", { class: "muted mono" }, "DID " + d.id)),
-      h("button", { onclick: guard(() => uds(read(d))) }, "Read"),
-      sub === "Coding" && d.writable && h("button", { class: "danger", onclick: () => { const v = prompt(`New value for ${d.name} as hex`); if (v) confirm("Write coding", `${d.name} (${d.id}) will be set to ${v}. Read the old value first.`, "2E" + d.id.slice(2) + v, "Write"); } }, "Write"))));
-  else if (sub === "Fault memory") body = card("Fault memory", h("div", { class: "row" }, h("button", { class: "primary", onclick: guard(() => uds("1902FF")) }, "Read"),
-    h("button", { class: "danger", onclick: () => confirm("Clear fault memory", "All entries and their environment data will be lost in the ECU.", "14FFFFFF", "Clear") }, "Clear")),
+      h("button", { disabled: mute, onclick: guard(() => uds(read(d))) }, "Read"),
+      sub === "Coding" && d.writable && h("button", { class: "danger", disabled: locked, onclick: () => { const v = prompt(`New value for ${d.name} as hex`); if (v) confirm("Write coding", `${d.name} (${d.id}) will be set to ${v}. Read the old value first.`, "2E" + d.id.slice(2) + v, "Write"); } }, "Write"))));
+  else if (sub === "Fault memory") body = card("Fault memory", h("div", { class: "row" }, h("button", { class: "primary", disabled: mute, onclick: guard(() => uds("1902FF")) }, "Read"),
+    h("button", { class: "danger", disabled: locked, onclick: () => confirm("Clear fault memory", "All entries and their environment data will be lost in the ECU.", "14FFFFFF", "Clear") }, "Clear")),
     h("h4", {}, `${defs.dtcs.length} known trouble codes of this variant`), table(["Code", "Meaning", "Evidence"], defs.dtcs.map((d) => h("tr", {}, cell(mono(d.sae || d.wire || "–")), cell(d.text || "–"), cell(evidence(d.status))))));
   else if (sub === "Output tests") body = card("Output tests and routines", h("p", { class: "muted" }, "Every start is confirmed individually."), defs.routines.length ? defs.routines.map((r) => h("div", { class: "item" }, h("div", {}, r.name, " ", evidence(r.status), h("br"), h("small", { class: "muted mono" }, r.id)),
-    r.actions.map((a) => h("button", { disabled: a.blocked, title: a.blocked ? "Part of flash programming, blocked" : "", onclick: () => {
+    r.actions.map((a) => h("button", { disabled: a.blocked || locked, title: a.blocked ? "Part of flash programming, blocked" : "", onclick: () => {
       const extra = a.fields.length ? prompt(`${a.label}: parameters as hex\n` + a.fields.map((f) => `${f.name} (${f.length ? f.length + " bit" : "variable"}${f.unit ? ", " + f.unit : ""})`).join("\n")) : "";
       if (extra != null) confirm(r.name, `${a.label}: send ${a.request} ${extra}?`, (a.request + extra).replace(/\s/g, ""), "Send"); } }, a.label)))) : "No routines in this variant.");
   else { const input = h("input", { class: "mono", placeholder: "22 F1 9E", "aria-label": "UDS request as hex", style: "flex:1" });
-    body = card("Raw UDS request", h("div", { class: "row" }, input, h("button", { class: "primary", onclick: guard(() => { const v = input.value.replace(/\s/g, "").toUpperCase(); if (!/^([0-9A-F]{2})+$/.test(v)) throw new Error("Please enter complete hex bytes"); return /^(22|19|3E|10)/.test(v) ? uds(v) : confirm("Send writing service", v, v, "Send"); }) }, "Send")), h("p", { class: "muted small" }, "Security access and programming are blocked.")); }
-  return [h("div", { class: "tabs" }, Object.keys(groups).map((g) => h("button", { class: g === sub && "active", "aria-pressed": String(g === sub), onclick: () => { sub = g; render(); } }, g))),
+    body = card("Raw UDS request", h("div", { class: "row" }, input, h("button", { class: "primary", disabled: mute, onclick: guard(() => { const v = input.value.replace(/\s/g, "").toUpperCase(); if (!/^([0-9A-F]{2})+$/.test(v)) throw new Error("Please enter complete hex bytes"); return /^(22|19|3E|10)/.test(v) ? uds(v) : confirm("Send writing service", v, v, "Send"); }) }, "Send")), h("p", { class: "muted small" }, "Security access and programming are blocked.")); }
+  return [h("div", { class: "tabs" }, Object.keys(groups).map((g) => h("button", { class: g === sub && "active", "aria-pressed": String(g === sub), onclick: () => { sub = g; render(); } }, g))), accessNote(["Output tests", "Coding"].includes(sub) ? "full" : "read", ["Output tests", "Coding"].includes(sub) ? "Output tests and writing are locked." : "Reading is locked."),
     h("div", { class: "cols" }, h("div", {}, body), card("Responses", answers.length ? answers.map(answerView) : h("p", { class: "muted" }, "Nothing read yet.")))];
 }
 
@@ -101,19 +158,21 @@ async function setSignal(key, value) {
   catch (e) { toast(e.message); } finally { sending = false; }
 }
 function signalRow(m, s) {
-  const key = `${m.name}.${s.name}`, now = h("output", { class: "now" }), auto = h("button", { onclick: () => setSignal(key, null) }, "Release"), options = Object.entries(s.choices);
+  const key = `${m.name}.${s.name}`, now = h("output", { class: "now" }), auto = h("button", { onclick: () => setSignal(key, null) }, "Release"), options = Object.entries(s.choices), physical = (v) => Number(v) * (s.factor || 1) + s.offset;
+  // A few named values on a wide signal are special cases such as "Init" or "Error". Those signals still need a slider.
+  const named = s.length <= 4 || options.length >= 2 ** s.length / 2;
   let input, show;
-  if (options.length && options.length <= 6 || s.length === 1) {
+  if (named && options.length && options.length <= 6 || s.length === 1) {
     const list = options.length ? options : [["0", "Off"], ["1", "On"]], buttons = list.map(([v, t]) => h("button", { onclick: () => setSignal(key, Number(v) * (s.factor || 1) + s.offset) }, t));
     input = h("div", { class: "row choice" }, buttons);
     show = (v) => buttons.forEach((b, i) => { const on = v != null && Math.abs(Number(list[i][0]) * (s.factor || 1) + s.offset - v) < 1e-9; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); });
-  } else if (options.length) {
+  } else if (named && options.length) {
     input = h("select", { "aria-label": key, onchange: () => setSignal(key, Number(input.value)) }, options.map(([v, t]) => h("option", { value: Number(v) * (s.factor || 1) + s.offset }, `${v} ${t}`)));
     show = (v) => { if (v != null && document.activeElement !== input) input.value = v; };
   } else {
     const step = Math.max(Math.abs(s.factor), 1e-6), range = h("input", { type: "range", min: s.min, max: s.max, step, "aria-label": key, oninput: () => { box.value = range.value; setSignal(key, Number(range.value)); } });
     const box = h("input", { type: "number", min: s.min, max: s.max, step: "any", "aria-label": `${key} value`, onchange: () => { if (box.value !== "") { range.value = box.value; setSignal(key, Number(box.value)); } } });
-    input = h("div", { class: "slide" }, range, box);
+    input = h("div", {}, h("div", { class: "slide" }, range, box), options.length > 0 && h("div", { class: "row special" }, options.slice(0, 6).map(([v, t]) => h("button", { onclick: () => setSignal(key, physical(v)) }, t))));
     show = (v) => { if (![range, box].includes(document.activeElement)) range.value = box.value = v ?? Math.min(Math.max(0, s.min), s.max); };
   }
   controls[key] = (sent, override, active, read) => {
@@ -130,18 +189,18 @@ async function control() {
   const search = h("input", { type: "search", placeholder: "Filter signals", "aria-label": "Filter signals", value: filter, onchange: () => { filter = search.value.trim(); render(); } });
   const shown = d.messages.map((m) => [m, m.signals.filter((s) => !/_(BZ|CRC)$/.test(s.name) && `${m.name}.${s.name}`.toLowerCase().includes(q))]).filter(([, l]) => l.length);
   setTimeout(updateControls);
-  return [card(null, h("div", { class: "row" }, h("span", { id: "ctrl-state", style: "flex:1" }), search,
+  return [accessNote("full", "Signals cannot be sent."), card(null, h("div", { class: "row" }, h("span", { id: "ctrl-state", style: "flex:1" }), search,
       h("button", { class: "primary", id: "ctrl-start", onclick: guard(async () => { await api("POST", "/loop", { script: "manual", note: "Manual control" }); live.state = await api("GET", "/state"); render(); }) }, "Start manual mode"),
       h("button", { onclick: guard(() => api("POST", "/signals", { values: Object.fromEntries(Object.keys(state().loop?.overrides || {}).map((k) => [k, null])) })) }, "Release all"),
       h("button", { class: "danger", onclick: guard(() => api("DELETE", "/loop")) }, "Stop")),
       h("p", { class: "muted small" }, "A released signal goes back to the script. If this page is closed or loses its connection, signals set by hand go to their idle values and the messages keep running.")),
-    shown.map(([m, l], i) => h("details", { class: "card", open: Boolean(q) || i < 3 || shown.length < 6 }, h("summary", {}, h("b", {}, m.name), " ", mono(hex(m.id, m.ext)), h("span", { class: "muted small" }, ` ${m.cycle_ms ? m.cycle_ms + " ms · " : ""}${l.length} signal${l.length === 1 ? "" : "s"}`)), l.map((s) => signalRow(m, s))))];
+    shown.map(([m, l], i) => h("details", { class: "card", open: Boolean(q) || i < 2 || shown.length < 6 }, h("summary", {}, h("b", {}, m.name), " ", mono(hex(m.id, m.ext)), h("span", { class: "muted small" }, ` ${m.cycle_ms ? m.cycle_ms + " ms · " : ""}${l.length} signal${l.length === 1 ? "" : "s"}`)), l.map((s) => signalRow(m, s))))];
 }
 function updateControls() {
   const run = state().loop, active = run?.state === "running", over = active ? run.overrides : {};
   if (!$("ctrl-state")) return;
   $("ctrl-state").replaceChildren(active ? badge("running", "ok") : badge("stopped"), active ? ` ${run.script} with DBC r${run.dbc_rev}, ${Object.keys(over).length} signal(s) set by hand` : " Start manual mode or a run to control signals.");
-  $("ctrl-start").disabled = active;
+  $("ctrl-start").disabled = active || state().mode !== "full";
   for (const [key, update] of Object.entries(controls)) update(live.sent?.[key], over[key], active, active && run.checks.find((c) => c.signal === key));
 }
 
@@ -188,9 +247,9 @@ async function loop() {
   script = scripts.some((x) => x.name === script) ? script : scripts[0]?.name;
   const source = h("textarea", { "aria-label": "Run script", spellcheck: "false" }); source.value = scripts.find((x) => x.name === script)?.source || "";
   const save = () => api("PUT", "/scripts/" + script, { source: source.value });
-  return [card(null, h("div", { id: "topo" }, topology(s, running))),
+  return [accessNote("full", "Runs cannot send."), card(null, h("div", { id: "topo" }, topology(s, running))),
     card(null, h("div", { class: "row" }, h("select", { "aria-label": "Choose run script", onchange: (e) => { script = e.target.value; render(); } }, scripts.map((x) => h("option", { selected: x.name === script }, x.name))),
-      h("button", { class: "primary", onclick: guard(async () => { await save(); await api("POST", "/loop", { script }); toast("Run started"); }) }, "Start run"), h("button", { onclick: guard(() => api("DELETE", "/loop")) }, "Stop"),
+      h("button", { class: "primary", disabled: state().mode !== "full", onclick: guard(async () => { await save(); await api("POST", "/loop", { script }); toast("Run started"); }) }, "Start run"), h("button", { onclick: guard(() => api("DELETE", "/loop")) }, "Stop"),
       h("button", { onclick: () => { const n = prompt("Name of the new script (a-z, 0-9, _)"); if (n) guard(async () => { await api("PUT", "/scripts/" + n, { source: source.value }); script = n; render(); })(); } }, "Create copy"))),
     h("div", { class: "cols" }, h("div", {}, card("Result", h("div", { id: "report" }, reportView(s.loop))), h("div", { id: "charts" })),
       card("Run script", source, h("div", { class: "row", style: "margin-top:8px" }, h("button", { onclick: guard(async () => { await save(); toast("Script saved"); }) }, "Save"))))];
@@ -274,10 +333,10 @@ function addFinding() {
 }
 
 // Frame ---------------------------------------------------------------------
-const VIEWS = { diagnostics: ["Diagnostics", diagnostics, "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0"], control: ["Control", control, "M5 4v9M5 17v3M12 4v3M12 11v9M19 4v11M19 19v1M3 15h4M10 9h4M17 17h4"], can: ["Bus & DBC", can, "M3 12h4l3-8 4 16 3-8h4"], loop: ["Loop", loop, "M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"], sessions: ["Sessions", sessions, "M12 7v5l3 2M4 5v4h4M4.5 9A8 8 0 1 1 4 13"], findings: ["Findings", findings, "M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.500 1 2.500h6c0-1 .3-1.800 1-2.500A6 6 0 0 0 12 3"] };
+const VIEWS = { start: ["Start", start, "M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6"], diagnostics: ["Diagnostics", diagnostics, "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0"], control: ["Control", control, "M5 4v9M5 17v3M12 4v3M12 11v9M19 4v11M19 19v1M3 15h4M10 9h4M17 17h4"], can: ["Bus", can, "M3 12h4l3-8 4 16 3-8h4"], loop: ["Loop", loop, "M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"], sessions: ["Sessions", sessions, "M12 7v5l3 2M4 5v4h4M4.5 9A8 8 0 1 1 4 13"], findings: ["Findings", findings, "M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.500 1 2.500h6c0-1 .3-1.800 1-2.500A6 6 0 0 0 12 3"] };
 let turn = 0;
 async function render() {
-  const mine = ++turn;
+  const mine = ++turn; sessionStorage.view = view;
   $("title").textContent = VIEWS[view][0];
   $("nav").replaceChildren(...Object.entries(VIEWS).map(([k, [label, , icon]]) => h("button", { class: `nav-item ${k === view ? "active" : ""}`, "aria-current": k === view && "page", onclick: () => { view = k; $("content").scrollTop = 0; render(); } }, h("span", { class: "nav-icon" }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: icon }))), label)));
   try { const out = await VIEWS[view][1](); if (mine === turn) { $("content").replaceChildren(h("div", { id: "approvals" }), ...out.flat(9).filter(Boolean)); header(true); if (view === "loop") await loopCharts(); } } catch (e) { toast(e.message); }
@@ -285,22 +344,14 @@ async function render() {
 let approvalKey = "";
 function header(force) {
   const s = state();
-  $("subtitle").textContent = `${s.profile_name} · ${s.variant} · ${s.adapter}`;
-  $("badges").replaceChildren(badge(s.simulated ? "Simulation" : "Real bus", s.simulated ? "info" : "bad"), h("span", { class: "badge opt" }, s.transmit ? "Transmit on" : "Listen only"));
-  if (!s.simulated && s.transmit) $("badges").append(h("button", { onclick: guard(async () => { live.state = await api("POST", "/agent-access", { approve: !s.agent_allowed }); header(true); }) }, s.agent_allowed ? "Lock agent" : "Allow agent"));
+  $("subtitle").textContent = `${s.profile_name} · ${s.adapter}`;
+  $("badges").replaceChildren(badge(s.simulated ? "Simulation" : "Real bus", s.simulated ? "info" : "bad"), h("span", { class: "badge opt" }, ACCESS[s.mode][0]));
+  if (s.adapter_error) $("badges").append(badge(s.adapter_error, "bad"));
+  if (!s.simulated && s.mode !== "listen") $("badges").append(h("button", { onclick: guard(async () => { live.state = await api("POST", "/agent-access", { approve: !s.agent_allowed }); header(true); }) }, s.agent_allowed ? "Lock agent" : "Allow agent"));
   const open = s.approvals.filter((a) => a.state === "pending"), key = JSON.stringify(open);
   if (force || key !== approvalKey) { approvalKey = key;
     $("approvals")?.replaceChildren(...open.map((a) => h("section", { class: "card approval" }, h("div", { class: "row" }, h("div", { style: "flex:1" }, h("b", {}, `${who(a.actor)} wants to write: `), mono(a.request), h("br"), h("span", { class: "muted" }, a.reason || "No reason given")),
       h("button", { onclick: guard(() => api("POST", "/approvals/" + a.id, { approve: false })) }, "Deny"), h("button", { class: "primary", onclick: guard(async () => { const r = await api("POST", "/approvals/" + a.id, { approve: true }); if (r.result) { answers.unshift(r.result); render(); } else toast("The request has expired"); }) }, "Approve"))))); }
-}
-function connectDialog(ports) {
-  const s = state(), d = $("dialog"), profile = h("select", {}, s.profiles.map((p) => h("option", { selected: p === s.profile }, p)));
-  const port = h("select", {}, h("option", { value: "" }, "Virtual ECU"), ports.map((p) => h("option", { value: p.port }, `${p.port} · ${p.text}`))), tx = h("input", { type: "checkbox" });
-  const variant = h("select", {}, s.variants.map((v) => h("option", { value: v.id, selected: v.id === s.variant }, v.name)));
-  d.replaceChildren(h("h2", {}, "Connection"), h("label", {}, "Variant", variant), h("button", { onclick: guard(async () => { await api("POST", "/variant/" + variant.value); d.close(); await reload(); }) }, "Apply variant"), h("hr"), h("label", {}, "ECU", profile), h("label", {}, "Adapter", port),
-    h("label", {}, tx, " Allow transmitting. Only on an isolated test bench, never on a vehicle."), h("p", { class: "muted small" }, "Without the check mark the CANable only listens. Diagnostics needs transmitting."),
-    h("div", { class: "row end" }, h("button", { onclick: () => d.close() }, "Close"), h("button", { class: "primary", onclick: guard(async () => { await api("POST", "/connect", { profile: profile.value, port: port.value || null, transmit: !!port.value && tx.checked }); d.close(); dbcRev = script = sessionId = null; answers.length = 0; await reload(); }) }, "Connect")));
-  d.showModal();
 }
 async function reload() { live = { state: await api("GET", "/state"), messages: (await api("GET", "/bus")).messages }; defs = await api("GET", "/profile"); await render(); }
 function connectLive() {
@@ -316,6 +367,6 @@ function connectLive() {
   };
   ws.onclose = () => { $("subtitle").textContent = "No connection to the local service, retrying …"; setTimeout(connectLive, 2000); };
 }
-$("connect").addEventListener("click", guard(async () => connectDialog(await api("GET", "/ports"))));
+$("connect").addEventListener("click", () => { view = "start"; $("content").scrollTop = 0; render(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch((e) => console.warn("No offline cache:", e.message));
 reload().then(connectLive).catch((e) => { $("subtitle").textContent = "Not connected"; $("content").replaceChildren(card("Access missing", h("p", {}, e.message))); });

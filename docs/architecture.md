@@ -7,6 +7,7 @@ AI agent ─ mcp_server.py ─HTTP┘                      ├─ diagnostics.py
                                                      ├─ loop.py         run = emulator + readback + comparison
                                                      ├─ dbc_store.py    DBC revisions
                                                      ├─ findings.py     log of findings
+                                                     ├─ bench.py        first contact, reading only
                                                      └─ session.py      SQLite log per session
                                                             │
                                     bus.py ─ SLCAN adapter or virtual ECU (sim_ecu.py)
@@ -18,6 +19,8 @@ CAN simulation, diagnostics, run scripts and measurement logging are separate mo
   received frames. The origin names script, function, DBC revision and signals set by hand.
 - **Actors:** `human`, `agent:<name>` or `system`. The human token is only in the link printed at start, the agent token is in
   `private/agent.json`. Both are new at every start.
+- **Access:** each connection has one of the levels `listen`, `read` or `full`. `bus.py` checks the sender, `diagnostics.py` the service.
+  A higher level needs a new connection by the human.
 - **Service levels:** reading services run at once. Writing services need an approval. Everything else is blocked,
   including erase and programming routines.
 - **Manual signals:** a value set by hand wins over the script. If the last browser disappears, those signals return to

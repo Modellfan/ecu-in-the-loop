@@ -15,6 +15,7 @@ from .profile import number
 
 class SimAdapter:
     simulated = True
+    error = note = None
 
     def __init__(self, profile):
         self.name = "Virtual ECU"

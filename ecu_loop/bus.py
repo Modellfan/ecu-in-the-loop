@@ -9,6 +9,9 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
+# What a connection may do. "listen": send no frame. "read": only UDS services that read. "full": everything, with approvals.
+MODES = ("listen", "read", "full")
+
 
 @dataclass(frozen=True)
 class Frame:
@@ -26,12 +29,13 @@ class Frame:
 
 
 class Bus:
-    def __init__(self, adapter):
-        self.adapter = adapter
+    def __init__(self, adapter, mode="listen"):
+        if mode not in MODES:
+            raise ValueError(f"Access must be one of {', '.join(MODES)}")
+        self.adapter, self.mode = adapter, mode
         self.session = None
         self.recent = deque(maxlen=400)
         self.stats = {}
-        self.tx_enabled = adapter.simulated
         self._listeners = []
         self._lock = threading.Lock()
         adapter.start(self._received)
@@ -41,8 +45,8 @@ class Bus:
         return lambda: self._listeners.remove(callback)
 
     def send(self, sender, can_id, data, *, ext=False, origin=""):
-        if not self.tx_enabled:
-            raise PermissionError("Transmitting on the real bus is not enabled")
+        if self.mode == "listen" or self.mode == "read" and sender != "diagnostics":
+            raise PermissionError(f"This connection is set to \"{self.mode}\", so {sender} may not send")
         if len(data) > 8 or not 0 <= can_id < (1 << 29 if ext else 1 << 11):
             raise ValueError("Invalid CAN frame")
         frame = Frame(time.time(), "tx", sender, origin, can_id, ext, bytes(data))
@@ -74,23 +78,51 @@ class Bus:
         self.adapter.close()
 
 
+CANABLE = {(0x16D0, 0x117E), (0xAD50, 0x60C4)}  # USB IDs of CANable and CANable 2 with SLCAN firmware
+
+
+def usb_id(port):
+    from serial.tools import list_ports
+    return next(((p.vid, p.pid) for p in list_ports.comports() if p.device == port), None)
+
+
 class SlcanAdapter:
-    """CANable with SLCAN firmware via python-can. Listen-only unless told otherwise."""
+    """SLCAN adapter via python-can. Listen-only unless told otherwise.
+
+    CANable firmware does not know the listen command "L" of python-can, the channel would stay closed. It uses M1 (silent)
+    and M0 (normal) before O. The published firmware of the first CANable accepts M1 but still opens in normal mode: it then
+    acknowledges the frames of others, although nothing is sent. `silent` is therefore only a request on those adapters.
+    """
 
     simulated = False
 
     def __init__(self, port, bitrate=500_000, listen_only=True):
         import can
-        self.name = f"CANable on {port}, {bitrate // 1000} kbit/s"
+        from can.interfaces.slcan import slcanBus
+        canable = usb_id(port) in CANABLE
+
+        class Channel(slcanBus):
+            def open(self):
+                if not canable:
+                    return super().open()
+                self._write("M1" if listen_only else "M0")
+                self._write("O")
+        self.error = None
+        self.note = "CANable firmware may acknowledge frames of others even when only listening" if canable and listen_only else None
+        self.name = f"{'CANable' if canable else 'SLCAN'} on {port}, {bitrate // 1000} kbit/s"
         self.listen_only = listen_only
         self._can = can
-        self._bus = can.Bus(interface="slcan", channel=port, bitrate=bitrate, listen_only=listen_only)
+        self._bus = Channel(channel=port, bitrate=bitrate, listen_only=listen_only, sleep_after_open=0.5)
         self._run = True
 
     def start(self, receive):
         def loop():
             while self._run:
-                msg = self._bus.recv(0.1)
+                try:
+                    msg = self._bus.recv(0.1)
+                except Exception as exc:  # adapter unplugged
+                    self.error = f"Adapter lost: {exc}"
+                    return
                 if msg and not msg.is_error_frame and not msg.is_remote_frame:
                     receive(msg.arbitration_id, msg.is_extended_id, bytes(msg.data))
         self._thread = threading.Thread(target=loop, daemon=True)
@@ -104,9 +136,12 @@ class SlcanAdapter:
     def close(self):
         self._run = False
         self._thread.join(1)
-        self._bus.shutdown()
+        try:
+            self._bus.shutdown()
+        except Exception as exc:
+            self.error = self.error or f"Adapter lost: {exc}"
 
 
 def serial_ports():
     from serial.tools import list_ports
-    return [{"port": p.device, "text": p.description} for p in list_ports.comports()]
+    return [{"port": p.device, "can": (p.vid, p.pid) in CANABLE, "text": "CANable" if (p.vid, p.pid) in CANABLE else p.description} for p in list_ports.comports()]

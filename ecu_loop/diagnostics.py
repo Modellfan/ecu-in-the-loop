@@ -23,6 +23,9 @@ NRC = {0x10: "General reject", 0x11: "Service not supported", 0x12: "Sub-functio
 BLOCKED_ROUTINES = {0xFF00, 0xFF01, 0x0202, 0x0203}  # erase memory and other steps of flash programming
 
 
+READ_ONLY = (0x22, 0x19, 0x3E)
+
+
 def level(payload):
     if payload[0] == 0x31 and int.from_bytes(payload[2:4], "big") in BLOCKED_ROUTINES:
         return "blocked"
@@ -82,16 +85,24 @@ class Diagnostics:
         stage = level(payload)
         if stage == "blocked":
             raise PermissionError(f"Service 0x{payload[0]:02X} is blocked")
+        self._check_mode(payload)
         if stage == "write" and not human:
             return self._ask(actor, payload, reason)
         return self._exchange(actor, payload)
 
+    def _check_mode(self, payload):
+        if self.bus.mode == "read" and payload[0] not in READ_ONLY:
+            raise PermissionError(f"This connection only reads, service 0x{payload[0]:02X} is not sent")
+
     def _exchange(self, actor, payload):
+        self._check_mode(payload)
         with self._lock:
             self.tp.origin = f"UDS {payload[:3].hex().upper()} by {actor}"
             while self.tp.layer.recv() is not None:
                 pass
             start = time.time()
+            if self.bus.mode == "listen":
+                raise PermissionError("This connection only listens")
             self.tp.layer.send(payload)
             response, wait = None, self.timeout
             while (left := start + wait - time.time()) > 0:

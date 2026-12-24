@@ -14,14 +14,18 @@ Tested against a built-in virtual ECU (`profiles/demo`, fictional). **Not yet te
 
 | Page | What it does |
 |---|---|
+| Start | Guided first contact: connect, listen, identify the variant and read the fault memory |
 | Diagnostics | Read identifiers, trouble codes and codings, run output tests, send raw UDS requests |
 | Control | Set every DBC signal by slider, number or button while the messages keep running |
-| Bus & DBC | Messages with sender and cycle time, DBC revisions with reason, diff and restore |
+| Bus | Messages with sender and cycle time, DBC revisions with reason, diff and restore |
 | Loop | Scripted runs, sent signal versus UDS readback, trouble code comparison, charts |
 | Sessions | Every frame, UDS exchange and event, filter by sender, export as CSV |
 | Findings | What is known, from which source, with which confidence. Contradictions stay visible |
 
 ## Start
+
+Windows: double-click `start.cmd`. The first start sets everything up and needs [Python](https://www.python.org/downloads/) 3.11 or newer.
+Everywhere:
 
 ```sh
 python -m venv .venv
@@ -29,8 +33,14 @@ python -m venv .venv
 .venv/Scripts/python -m ecu_loop.server
 ```
 
-The browser opens with the demo profile and the virtual ECU. For a real bus pick the serial port of an SLCAN adapter
-(for example CANable) under *Connection*. It only listens until you allow transmitting.
+The browser opens with the last used ECU as a virtual device. The *Start* page leads from the cable to the fault memory. A real bus
+(SLCAN adapter, for example CANable) always starts with listening. See [docs/bench.md](docs/bench.md).
+
+| Access | What the app may send |
+|---|---|
+| Listen only | No frame |
+| Read only | UDS services 0x22, 0x19 and 0x3E. Everything else is refused before it reaches the bus |
+| Full access | Emulator, control and output tests. Writing UDS services ask first |
 
 ## AI agents
 

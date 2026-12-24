@@ -139,6 +139,12 @@ def session_rows(session_id: str, table: str, limit: int = 200, offset: int = 0,
     return call("GET", f"/sessions/{session_id}/{table}", limit=limit, offset=offset, sender=sender, can_id=can_id_hex)
 
 
+@mcp.tool()
+def bench_check(seconds: float = 5.0) -> dict:
+    """First contact: listens, then identifies the variant and reads the fault memory. Never writes. A connection that only listens skips the reading."""
+    return call("POST", "/bench-check", {"seconds": seconds})
+
+
 def main():
     mcp.run()
 

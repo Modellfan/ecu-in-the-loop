@@ -11,7 +11,12 @@
  "variants": [
   {
    "id": "DEMO_001",
-   "name": "Demo 001"
+   "name": "Demo 001",
+   "match": [
+    {
+     "0xF189": "0100"
+    }
+   ]
   }
  ],
  "dids": [
@@ -240,5 +245,8 @@
    "confidence": "low",
    "simulated": true
   }
+ ],
+ "identify": [
+  "0xF189"
  ]
 }

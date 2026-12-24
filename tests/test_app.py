@@ -75,11 +75,11 @@ def test_denied_and_blocked_never_reach_bus(client, app):
 
 def test_tokens(client):
     assert client.get("/api/state").status_code == 401
-    assert client.post("/api/connect", json={"profile": "demo", "transmit": True}, headers=client.agent).status_code == 403
+    assert client.post("/api/connect", json={"profile": "demo", "mode": "full"}, headers=client.agent).status_code == 403
 
 
 def test_real_bus_does_not_transmit_by_default(app):
-    app.bus.tx_enabled = False
+    app.bus.mode = "listen"
     with pytest.raises(PermissionError):
         app.bus.send("emulator", 0x100, b"\x00")
     with pytest.raises(PermissionError):

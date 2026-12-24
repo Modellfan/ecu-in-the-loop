@@ -32,8 +32,13 @@ class Uds(BaseModel):
 class Connect(BaseModel):
     profile: str
     port: str | None = None
-    bitrate: int = 500_000
-    transmit: bool = False
+    bitrate: int | None = None
+    mode: str | None = None
+
+
+class Bench(BaseModel):
+    seconds: float = 5.0
+    read: bool = True
 
 
 class Decision(BaseModel):
@@ -150,7 +155,7 @@ def create(app, human_token, agent_token):
 
     @api.post("/api/connect")
     def connect(body: Connect, who=Depends(human)):
-        app.connect(who, body.profile, port=body.port, bitrate=body.bitrate, transmit=body.transmit)
+        app.connect(who, body.profile, port=body.port, bitrate=body.bitrate, mode=body.mode)
         return app.state()
 
     @api.post("/api/agent-access")
@@ -160,7 +165,11 @@ def create(app, human_token, agent_token):
 
     @api.post("/api/uds")
     def uds(body: Uds, who=Depends(actor)):
-        return app.diag.request(who, bytes.fromhex(body.request), reason=body.reason, human=who == "human" and body.confirmed)
+        return app.uds(who, bytes.fromhex(body.request), reason=body.reason, human=who == "human" and body.confirmed)
+
+    @api.post("/api/bench-check")
+    def bench_check(body: Bench, who=Depends(actor)):
+        return app.bench_check(who, body.seconds, body.read)
 
     @api.get("/api/approvals")
     def approvals(_=Depends(actor)):
@@ -219,7 +228,9 @@ def create(app, human_token, agent_token):
 
     @api.get("/api/signals")
     def signal_list(rev: int | None = None, _=Depends(actor)):
-        return app.dbc.describe(rev)
+        out, checked = app.dbc.describe(rev), {c["signal"].split(".")[0] for c in app.profile.data.get("checks", [])}
+        out["messages"].sort(key=lambda m: m["name"] not in checked)  # what can be read back comes first
+        return out
 
     @api.post("/api/signals")
     def signals(body: Signals, who=Depends(actor)):

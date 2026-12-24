@@ -31,3 +31,11 @@ to a microcontroller (REQ-013) needs a defined subset or generated code.
 
 ### DEC-009 – GPL-3.0
 Proposed, same license as the owner's other public projects.
+
+### DEC-010 – Access levels per connection
+Owner (listen first, then read, write nothing), 2026-12; three levels: proposed. The limit sits below the user interface and the agent interface, so
+neither can bypass it. Agents also need the approval from DEC-003 for reading on a real bus.
+
+### DEC-011 – Own opening sequence for CANable
+Proposed. python-can opens listen-only channels with `L`, which the CANable firmware does not know: the channel would stay closed and the bus look dead.
+Known CANable USB IDs get `M1` or `M0` and `O`. Consequence: whether the adapter is really silent depends on its firmware, the app says so.

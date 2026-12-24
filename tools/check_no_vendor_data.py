@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 ALLOWED_DIRS = ("ecu_loop/", "web/", "tests/", "tools/", "docs/", "patches/", "profiles/demo/", ".claude/skills/", ".agents/skills/", ".githooks/", ".github/")
-ALLOWED_ROOT = {".gitignore", ".gitattributes", "README.md", "LICENSE", "AGENTS.md", "CLAUDE.md", "REQUIREMENTS.md", "DECISIONS.md", "OPEN_QUESTIONS.md", "pyproject.toml"}
+ALLOWED_ROOT = {"start.cmd", ".gitignore", ".gitattributes", "README.md", "LICENSE", "AGENTS.md", "CLAUDE.md", "REQUIREMENTS.md", "DECISIONS.md", "OPEN_QUESTIONS.md", "pyproject.toml"}
 ALLOWED_EXT = {".py", ".md", ".js", ".css", ".html", ".svg", ".png", ".webmanifest", ".json", ".dbc", ".toml", ".yml", ".patch", ""}
 MAX_BYTES = 300_000
 MAGIC = (b"\x1f\x8b", b"PK\x03\x04", b"\x78\x9c", b"SQLite format 3")

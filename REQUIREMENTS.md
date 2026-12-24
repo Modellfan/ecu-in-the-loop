@@ -20,4 +20,6 @@ or fully testable without it). All wishes come from the owner, the wording and c
 | REQ-013 | The understood network emulation can be exported to run on a microcontroller in the vehicle conversion. | Open, see Q-002 and Q-005 | draft |
 | REQ-014 | CAN logs of a vehicle can be imported, played back and compared with the DBC. | Open: formats, which bus, which messages to leave out | draft |
 | REQ-015 | Existing DBC files and web sources can serve as references for signals. | Findings name them as source (done); comparison view open | draft |
+| REQ-017 | First contact with an ECU is guided and cannot write. | Start page shows the next step; order is listen, identify, fault memory; other services are refused below the user interface; silence ends the attempt after one request | implemented, no hardware test |
+| REQ-018 | The user sees what the connection allows before clicking. | Locked functions are greyed out with the reason and a way to unlock them | implemented |
 | REQ-016 | The repository contains no manufacturer data. | Check blocks forbidden folders, types, archives, object names and VINs in the whole history | verified by tests |
