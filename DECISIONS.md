@@ -39,3 +39,7 @@ neither can bypass it. Agents also need the approval from DEC-003 for reading on
 ### DEC-011 – Own opening sequence for CANable
 Proposed. python-can opens listen-only channels with `L`, which the CANable firmware does not know: the channel would stay closed and the bus look dead.
 Known CANable USB IDs get `M1` or `M0` and `O`. Consequence: whether the adapter is really silent depends on its firmware, the app says so.
+
+### DEC-012 – The fault memory is the main feedback
+Proposed. Not every ECU variant can read its input signals back. Trouble codes for missing messages exist more often, so the Control page reads the fault
+memory every 3 s while sending and compares it with the first reading. It only uses service 0x19 and can be switched off.

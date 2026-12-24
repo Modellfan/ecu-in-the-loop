@@ -132,13 +132,19 @@
    "wire": "0xC10000",
    "sae": "U0100",
    "text": "Powertrain message missing",
-   "status": "simulated"
+   "status": "simulated",
+   "message_id": "0x100",
+   "condition": "Drive missing for 500 ms",
+   "effect": "No sound"
   },
   {
    "wire": "0xC12100",
    "sae": "U0121",
    "text": "Speed message missing",
-   "status": "simulated"
+   "status": "simulated",
+   "message_id": "0x101",
+   "condition": "Motion missing for 500 ms",
+   "effect": "Volume does not follow the speed"
   }
  ],
  "routines": [

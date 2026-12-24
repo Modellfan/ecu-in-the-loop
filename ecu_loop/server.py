@@ -65,6 +65,10 @@ class Signals(BaseModel):
     values: dict[str, float | None]
 
 
+class Messages(BaseModel):
+    sending: dict[str, bool]
+
+
 class Source(BaseModel):
     kind: str
     ref: str
@@ -228,13 +232,18 @@ def create(app, human_token, agent_token):
 
     @api.get("/api/signals")
     def signal_list(rev: int | None = None, _=Depends(actor)):
-        out, checked = app.dbc.describe(rev), {c["signal"].split(".")[0] for c in app.profile.data.get("checks", [])}
-        out["messages"].sort(key=lambda m: m["name"] not in checked)  # what can be read back comes first
+        out, checked = app.dbc.describe(rev), app.profile.data.get("pins") or [c["signal"] for c in app.profile.data.get("checks", [])]
+        known = {f"{m['name']}.{s['name']}" for m in out["messages"] for s in m["signals"]}
+        out["suggested"] = [s for s in checked if s in known]
         return out
 
     @api.post("/api/signals")
     def signals(body: Signals, who=Depends(actor)):
         return app.set_signals(who, body.values)
+
+    @api.post("/api/messages")
+    def messages(body: Messages, who=Depends(actor)):
+        return app.set_messages(who, body.sending)
 
     @api.get("/api/sessions")
     def sessions(_=Depends(actor)):

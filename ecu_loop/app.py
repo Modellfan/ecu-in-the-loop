@@ -123,7 +123,7 @@ class App:
                 self._check_agent(actor)
             bus, diag, session = self.bus, self.diag, self.session
             report = {"t": time.time(), "mode": bus.mode, "simulated": bus.adapter.simulated, "adapter": bus.adapter.name, "session": session.id,
-                      "listen": bench.listen(bus, self.dbc.load()[1], seconds), "identify": None, "dtcs": None, "findings": []}
+                      "listen": bench.listen(bus, self.dbc.load()[1], seconds, self.profile.data.get("known_frames", [])), "identify": None, "dtcs": None, "findings": []}
             if bus.adapter.error:
                 raise ValueError(bus.adapter.error)
             if read:
@@ -239,10 +239,17 @@ class App:
             self._check_agent(actor)
             return self.run.set_signals(actor, values)
 
+    def set_messages(self, actor, sending):
+        with self.lock:
+            if not self.run or not self.run.running:
+                raise ValueError("Start manual mode or a run first")
+            self._check_agent(actor)
+            return self.run.set_messages(actor, sending)
+
     def state(self):
         p, t = self.profile, self.profile.data["transport"]
         return {"port": self.port, "picked": self.picked, "bench": self.bench, "profile": p.id, "profile_name": p.data["name"], "profiles": self.names, "fictional": self.fictional, "variant": p.variant,
-                "variants": p.data["variants"], "transport": t, "adapter": self.bus.adapter.name,
+                "variants": p.data["variants"], "transport": t, "tips": p.data.get("tips", {}), "default_run": p.data.get("default_run"), "adapter": self.bus.adapter.name,
                 "simulated": self.bus.adapter.simulated, "mode": self.bus.mode, "adapter_note": self.bus.adapter.note, "adapter_error": self.bus.adapter.error, "agent_allowed": self.agent_allowed, "session": self.session.id,
                 "dbc_rev": self.dbc.history()[-1]["rev"], "loop": self.run.report if self.run else None,
                 "approvals": [a for a in self.diag.approvals.values()][-20:]}

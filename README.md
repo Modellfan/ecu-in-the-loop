@@ -16,7 +16,7 @@ Tested against a built-in virtual ECU (`profiles/demo`, fictional). **Not yet te
 |---|---|
 | Start | Guided first contact: connect, listen, identify the variant and read the fault memory |
 | Diagnostics | Read identifiers, trouble codes and codings, run output tests, send raw UDS requests |
-| Control | Set every DBC signal by slider, number or button while the messages keep running |
+| Control | Set signals with sliders, switch messages on and off, and watch the fault memory react next to it. Pin what you need, note what you hear or see |
 | Bus | Messages with sender and cycle time, DBC revisions with reason, diff and restore |
 | Loop | Scripted runs, sent signal versus UDS readback, trouble code comparison, charts |
 | Sessions | Every frame, UDS exchange and event, filter by sender, export as CSV |
@@ -56,7 +56,7 @@ are blocked for everybody.
 
 ## Your own ECU
 
-A profile is a folder with `profile.json` (variants, DIDs, trouble codes, routines, checks), `start.dbc` and `runs/*.py`.
+A profile is a folder with `profile.json` (variants, DIDs, trouble codes, routines, checks; optional `known_frames`, `pins`, `tips`, `default_run`), `start.dbc` and `runs/*.py`.
 Copy `profiles/demo` to `private/profiles/<id>`; `private/` is ignored by Git. `tools/build_catalogue.py` builds a profile
 from ODX/MCD databases you already have, see [docs/extraction.md](docs/extraction.md).
 

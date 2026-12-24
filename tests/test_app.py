@@ -263,3 +263,22 @@ def test_profile_marks_blocked_routines(client, app):
     routines = client.get("/api/profile", headers=client.human).json()["routines"]
     assert [r["actions"][0]["blocked"] for r in routines] == [False, True]
     assert app.diag.read_did("human", "0x2001")["simulated"] is True
+
+
+def test_switching_messages_shows_what_the_ecu_needs(client, app):
+    assert client.post("/api/messages", json={"sending": {"Drive": False}}, headers=client.human).status_code == 400
+    app.start_loop("human", "manual")
+    active = lambda: {d["message_id"] for d in app.diag.read_dtcs("human")["dtcs"] if d["active"]}
+    assert wait_for(lambda: active() == set())
+    assert client.post("/api/messages", json={"sending": {"Drive": False}}, headers=client.human).json() == {"muted": ["Drive"]}
+    assert wait_for(lambda: active() == {"0x100"})
+    assert "Drive.MotorSpeed" not in app.run.emulator.net.sent and "Motion.Speed" in app.run.emulator.net.sent
+    assert wait_for(lambda: "Drive.MotorSpeed" not in {c["signal"] for c in app.run.report["checks"]})
+    client.post("/api/messages", json={"sending": {"Drive": True}}, headers=client.human)
+    assert wait_for(lambda: active() == set())
+
+
+def test_unknown_message_changes_nothing(client, app):
+    app.start_loop("human", "manual")
+    assert client.post("/api/messages", json={"sending": {"Drive": False, "Nope": False}}, headers=client.human).status_code == 404
+    assert app.run.emulator.net.muted == frozenset()

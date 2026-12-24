@@ -166,3 +166,18 @@ def test_fictional_ecu_never_reaches_a_real_bus(app):
     with pytest.raises(ValueError):
         app.connect("human", "demo", port="COM_TEST")
     assert app.state()["simulated"] and app.uds("human", b"\x22\xf1\x89")["result"] == "positive"
+
+
+def test_listening_says_which_known_messages_are_missing(app, monkeypatch):
+    app.profile.data["known_frames"] = [{"id": "0x67C", "name": "Status"}, {"id": "0x17F00064", "ext": True, "name": "Status 2"}]
+    from ecu_loop import bench
+    listen = bench.listen(app.bus, app.dbc.load()[1], 0, app.profile.data["known_frames"])
+    assert [(e["id"], e["seen"]) for e in listen["expected"]] == [("0x67C", False), ("0x17F00064", False)]
+    assert app.bench_check("human", 0, read=False)["listen"]["expected"] == listen["expected"]
+
+
+def test_variant_is_found_when_the_identifier_has_several_fields(app):
+    did = next(d for d in app.profile.data["dids"] if d["id"] == "0xF189")
+    did["fields"].append({"name": "Rest", "kind": "hex", "byte": 2, "status": "simulated"})
+    found = app.bench_check("human", 0)["identify"]
+    assert found["variant"] == "DEMO_001" and [f["name"] for f in found["answers"][0]["fields"]][-1] == "Rest"

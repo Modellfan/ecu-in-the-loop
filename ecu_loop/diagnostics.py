@@ -154,6 +154,7 @@ class Diagnostics:
     def _dtc(self, code, status):
         d = self.profile.dtc(code) or {}
         return {"code": f"0x{code:06X}", "sae": d.get("sae"), "text": d.get("text"), "definition": d.get("status", "unknown"),
+                "message_id": d.get("message_id"), "condition": d.get("condition"), "effect": d.get("effect"),
                 "status": status, "active": bool(status & 0x01), "confirmed": bool(status & 0x08)}
 
     def read_did(self, actor, did):

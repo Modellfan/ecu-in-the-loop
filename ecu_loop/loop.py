@@ -12,7 +12,7 @@ class LoopRun:
         self.actor, self.rev, self.script = actor, rev, script
         self.emulator = Emulator(bus, db, rev, script)
         self.report = {"state": "running", "actor": actor, "note": note, "script": script.name, "script_sha256": script.sha256,
-                       "dbc_rev": rev, "duration_s": script.duration if math.isfinite(script.duration) else None, "progress": 0.0, "overrides": {}, "checks": [], "dtcs": None,
+                       "dbc_rev": rev, "duration_s": script.duration if math.isfinite(script.duration) else None, "progress": 0.0, "overrides": {}, "muted": [], "checks": [], "dtcs": None,
                        "simulated": bus.adapter.simulated}
         self._results = {}
         self._owner = {}
@@ -39,6 +39,20 @@ class LoopRun:
         if self.bus.session:
             self.bus.session.event(actor, "signals_set", values=values)
         return {"overrides": net.overrides, "not_sent_by_this_run": sorted({k.partition(".")[0] for k in net.overrides} - net.messages)}
+
+    def set_messages(self, actor, sending):
+        """Switches messages on and off to find out which ones the ECU needs. All or nothing, like set_signals."""
+        net, before = self.emulator.net, self.emulator.net.muted
+        try:
+            for name, on in sending.items():
+                net.mute(name, not on)
+        except Exception:
+            net.muted = before
+            raise
+        self.report["muted"] = sorted(net.muted)
+        if self.bus.session:
+            self.bus.session.event(actor, "messages_set", sending=sending)
+        return {"muted": self.report["muted"]}
 
     def human_left(self):
         """The user interface is gone: signals set by hand fall back to their idle values, messages keep running."""
@@ -79,9 +93,12 @@ class LoopRun:
     def _check(self, check):
         sent = self.emulator.net.sent.get(check["signal"])
         if not sent:
+            self._forget(check["signal"])
             return
         answer = self.diag.read_did("loop", check["did"])
         after = self.emulator.net.sent.get(check["signal"])
+        if not after:  # switched off meanwhile
+            return self._forget(check["signal"])
         r = self._results.setdefault(check["signal"], {
             "signal": check["signal"], "did": check["did"], "tolerance": check["tolerance"], "samples": 0,
             "within": 0, "worst": 0.0, "sent": None, "read": None, "ok": None, "ratio": None, "text": None, "_max": (0, 0)})
@@ -102,7 +119,15 @@ class LoopRun:
             if abs(after[1]) > abs(r["_max"][0]):
                 r["_max"] = (after[1], value)
                 r["ratio"] = round(value / after[1], 4)
+        self._publish()
+
+    def _publish(self):
         self.report["checks"] = [{k: v for k, v in x.items() if k[0] != "_"} for x in self._results.values()]
+
+    def _forget(self, signal):
+        """In manual mode a comparison only makes sense while its message is sent. A script run keeps its result."""
+        if not self.report["duration_s"] and self._results.pop(signal, None):
+            self._publish()
 
     @property
     def running(self):

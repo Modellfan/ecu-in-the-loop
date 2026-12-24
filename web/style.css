@@ -44,3 +44,8 @@ dialog label:has(input[type=checkbox]){display:flex;gap:10px;align-items:flex-st
 .fields{align-items:flex-end}.fields label{font-size:12px;color:var(--muted);flex:1 1 180px}.fields select{display:block;width:100%;margin-top:4px}.step-body details{margin-top:10px}.step-body summary{cursor:pointer}.step-body li{margin:4px 0}.note{background:var(--primary-soft)}
 @media(max-width:820px){.step-body{margin-left:0}.nav-item{font-size:10px}.nav-icon{width:42px}.topbar button{padding:0 10px}}
 .special{margin-top:8px}.special button{min-height:32px;font-size:13px}
+.cols.control{grid-template-columns:minmax(0,5fr) minmax(280px,3fr)}.sticky{position:sticky;top:0;max-height:calc(100vh - 160px);overflow:auto}.name{display:flex;gap:4px;align-items:flex-start}.star{border:0;background:none;padding:0;min-height:28px;width:28px;flex:none;color:#b07700;font-size:18px}
+.end-col{display:flex;flex-direction:column;gap:4px;align-items:flex-end}.link{border:0;background:none;padding:0;min-height:26px;color:var(--primary);text-decoration:underline;font-size:13px}input[role=switch]{width:20px;height:20px;min-height:0;accent-color:var(--primary)}#ctrl-state{min-width:220px}
+@media(max-width:820px){.cols.control{grid-template-columns:minmax(0,1fr)}.cols.control>.sticky{order:-1;position:static;max-height:34vh}}
+.control .signal{grid-template-columns:minmax(0,1fr) auto auto;row-gap:4px}.control .signal>:nth-child(2){grid-column:1/-1;grid-row:2;padding-left:32px}.control .signal .now{white-space:nowrap}.control .slide{grid-template-columns:minmax(0,1fr) 110px}
+.control .signal>:nth-child(4){grid-row:1;grid-column:3}

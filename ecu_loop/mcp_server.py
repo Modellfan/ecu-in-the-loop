@@ -145,6 +145,12 @@ def bench_check(seconds: float = 5.0) -> dict:
     return call("POST", "/bench-check", {"seconds": seconds})
 
 
+@mcp.tool()
+def set_messages(sending: dict[str, bool]) -> dict:
+    """Switches messages of the active run on or off, e.g. {"Drive": false}, to find out which ones the ECU needs."""
+    return call("POST", "/messages", {"sending": sending})
+
+
 def main():
     mcp.run()
 

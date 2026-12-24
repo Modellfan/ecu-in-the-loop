@@ -53,6 +53,7 @@ class Net:
         self.sent = {}
         self.messages = set()
         self.overrides = {}
+        self.muted = frozenset()
 
     def ramp(self, *points):
         """Linear between (time in s, value), e.g. to pull the engine speed up and back down."""
@@ -87,6 +88,14 @@ class Net:
             raise ValueError(f"{key} can only carry {low:g} to {high:g}")
         self.overrides = self.overrides | {key: value}
 
+    def mute(self, message, muted):
+        """A muted message is not sent, whatever the script does."""
+        try:
+            self._db.get_message_by_name(message)
+        except KeyError:
+            raise KeyError(f"message {message}") from None
+        self.muted = self.muted | {message} if muted else self.muted - {message}
+
     def message(self, name):
         """Signal names of a message in this DBC revision."""
         return [s.name for s in self._db.get_message_by_name(name).signals]
@@ -100,6 +109,11 @@ class Net:
         unknown = signals.keys() - {s.name for s in m.signals}
         if unknown:
             raise KeyError(f"{message} has no signal {', '.join(sorted(unknown))}")
+        self.messages.add(message)
+        if message in self.muted:
+            for s in m.signals:
+                self.sent.pop(f"{message}.{s.name}", None)
+            return
         manual = {k.partition(".")[2]: v for k, v in self.overrides.items() if k.partition(".")[0] == message}
         signals = signals | manual
         rest = {s.name: idle(s) for s in m.signals if s.name not in signals}
@@ -109,7 +123,6 @@ class Net:
         note = f" · manual: {', '.join(sorted(manual))}" if manual else ""
         self._bus.send("emulator", m.frame_id, data, ext=m.is_extended_frame,
                        origin=f"{self._script}:{self._function} · DBC r{self._rev}{note}")
-        self.messages.add(message)
         now = time.time()
         self.sent.update({f"{message}.{name}": (now, float(value)) for name, value in rest.items() if not automatic(name)})
         for name, value in signals.items():

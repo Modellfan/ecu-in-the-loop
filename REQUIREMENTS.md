@@ -22,4 +22,6 @@ or fully testable without it). All wishes come from the owner, the wording and c
 | REQ-015 | Existing DBC files and web sources can serve as references for signals. | Findings name them as source (done); comparison view open | draft |
 | REQ-017 | First contact with an ECU is guided and cannot write. | Start page shows the next step; order is listen, identify, fault memory; other services are refused below the user interface; silence ends the attempt after one request | implemented, no hardware test |
 | REQ-018 | The user sees what the connection allows before clicking. | Locked functions are greyed out with the reason and a way to unlock them | implemented |
+| REQ-019 | Changing something and seeing the reaction of the ECU happen on one page. | Control shows the fault memory next to the signals, marks changes and names the missing message; single messages can be switched off; an observation is saved with the setup it was made with | implemented |
+| REQ-020 | Knowledge from outside helps at the step where it is needed. | A profile can name expected messages, tips and warnings per identifier; Start and Control show them | implemented |
 | REQ-016 | The repository contains no manufacturer data. | Check blocks forbidden folders, types, archives, object names and VINs in the whole history | verified by tests |
