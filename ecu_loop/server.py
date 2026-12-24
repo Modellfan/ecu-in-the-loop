@@ -6,6 +6,7 @@ human tokens only hashes are kept, so that open browser tabs survive a restart.
 """
 import argparse
 import asyncio
+import base64
 import hashlib
 import json
 import secrets
@@ -16,9 +17,9 @@ import webbrowser
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .app import ROOT, App
 from .bus import serial_ports
@@ -110,6 +111,27 @@ class Finding(BaseModel):
 class Review(BaseModel):
     status: str
     reason: str
+
+
+class Recording(BaseModel):
+    session: str
+    recorder: str
+    rate: int
+    device: str = ""
+    background: float | None = None
+    before_run: bool = False
+
+
+class Sound(BaseModel):
+    recorder: str
+    values: list[list[float | None]] = Field(max_length=600)
+    pcm: str = Field("", max_length=8_000_000)  # 16 bit mono, base64
+
+
+class Instrument(BaseModel):
+    state: str = Field(max_length=20)
+    device: str | None = Field(None, max_length=200)
+    text: str | None = Field(None, max_length=300)
 
 
 class Note(BaseModel):
@@ -317,6 +339,35 @@ def create(app, human_token, agent_token, earlier=()):
         if sid == app.session.id:
             app.session.flush()
         return app.store.series(sid)
+
+    # The microphone belongs to the browser of the human. Agents get the evaluation, they cannot switch it on.
+    @api.post("/api/microphone")
+    def microphone(body: Instrument, _=Depends(human)):
+        app.microphone.report(body.state, body.device, body.text)
+        return app.microphone.status
+
+    @api.post("/api/microphone/start")
+    def microphone_start(body: Recording, _=Depends(human)):
+        app.record(body.session, body.recorder, body.rate, body.device, body.background, body.before_run)
+        return {"recording": True}
+
+    @api.post("/api/microphone/sound")
+    def microphone_sound(body: Sound, _=Depends(human)):
+        return {"recording": app.microphone.add(body.recorder, body.values, base64.b64decode(body.pcm))}
+
+    @api.get("/api/sessions/{sid}/sound")
+    def sound(sid: str, _=Depends(actor)):
+        if sid == app.session.id:
+            app.session.flush()
+        return app.store.sound(sid)
+
+    @api.get("/api/sessions/{sid}/spectrum")
+    def tones(sid: str, at: float, count: int = 8, _=Depends(actor)):
+        return app.store.spectrum(sid, at, count)
+
+    @api.get("/api/sessions/{sid}/audio")
+    def audio(sid: str, _=Depends(actor)):
+        return FileResponse(app.store.recording(sid), media_type="audio/wav")
 
     @api.get("/api/sessions/{sid}/{table}")
     def rows(sid: str, table: str, limit: int = 500, offset: int = 0, sender: str | None = None, can_id: str | None = None, _=Depends(actor)):

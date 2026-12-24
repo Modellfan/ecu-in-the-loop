@@ -35,6 +35,9 @@ CAN simulation, diagnostics, run scripts and measurement logging are separate mo
   nothing, so such runs only need read access.
 - **Evidence in the DBC view** comes from `evidence.py`. A finding belongs to a message or signal if its topic names it, for example `message.0x0A8.layout`.
   Only a review or a measurement on real hardware gives the filled tick. A check of an older revision expires when that part of the DBC changes.
+- **Instruments** measure next to the CAN bus. The browser owns the microphone, measures level and main tone every 0.1 s (`web/sound.js`) and sends both with the
+  audio to `instruments.py`. Values go into the samples of the run, audio into `<log>.wav` beside it, at most 30 minutes. Only the page of the human can switch it
+  on, agents read the evaluation. The filters for speech are off. The reference is the silence measured just before the run, sound starts 10 dB above it.
 - **Logs** appear with the first action, so connecting alone leaves nothing behind.
 - **Manual signals:** a value set by hand stays until it is released. If the last browser disappears, those signals return to
   their idle values after 3 seconds and the messages keep running.
@@ -45,4 +48,4 @@ CAN simulation, diagnostics, run scripts and measurement logging are separate mo
 ## Checksums
 
 `ecu_loop/crc.py` has the CRC-8 with one constant per counter value that public projects describe for VAG messages.
-The constants per message belong into the emulation script.
+The constants per message are in `crc` of the profile, 16 bytes in hex per message, and every emulation script uses them.

@@ -10,6 +10,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .instruments import evaluate, spectrum
+
 SCHEMA = """
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE frames(n INTEGER PRIMARY KEY, t REAL, dir TEXT, sender TEXT, origin TEXT, can_id INTEGER, ext INTEGER, data BLOB);
@@ -189,6 +191,35 @@ class SessionStore:
         finally:
             db.close()
         return {k: thin(v, max_points) for k, v in data.items()}
+
+    def recording(self, session_id):
+        self._open(session_id).close()
+        path = self.folder / f"{session_id}.wav"
+        if not path.exists():
+            raise KeyError(f"sound of {session_id}")
+        return path
+
+    def sound(self, session_id):
+        """Evaluation of the microphone, None if it did not record."""
+        db = self._open(session_id)
+        try:
+            data = {}
+            for t, source, name, value in db.execute("SELECT t,source,name,value FROM samples WHERE source IN ('sent','microphone') ORDER BY t"):
+                data.setdefault((source, name), []).append((t, value))
+            notes = [json.loads(d) for (d,) in db.execute("SELECT detail FROM events WHERE kind='sound_recording' ORDER BY n")]
+            started = db.execute("SELECT MIN(t) FROM events WHERE kind='run_start'").fetchone()[0]
+            simulated = db.execute("SELECT value FROM meta WHERE key='simulated'").fetchone()
+        finally:
+            db.close()
+        result = evaluate(data, notes, started)
+        return result and result | {"session": session_id, "simulated": bool(simulated and json.loads(simulated[0])),
+                                    "audio": str(self.folder / f"{session_id}.wav") if (self.folder / f"{session_id}.wav").exists() else None}
+
+    def spectrum(self, session_id, at, count=8):
+        """`at` in seconds of the run, like all times in the evaluation."""
+        path, report = self.recording(session_id), self.sound(session_id)
+        offset = report["recording_starts_s"] if report else 0
+        return spectrum(path, at - offset, count) | {"at_s": at}
 
     def export_csv(self, session_id, table):
         out = io.StringIO()

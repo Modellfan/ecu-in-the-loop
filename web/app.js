@@ -1,3 +1,4 @@
+import { FLOOR, MARGIN, Microphone, base64, column, drawWav, heightOf, pcm16, quantile, wav } from "./sound.js";
 const fragment = new URLSearchParams(location.hash.slice(1)).get("token");
 if (fragment) { localStorage.setItem("token", fragment); history.replaceState(null, "", location.pathname); }
 const TOKEN = localStorage.getItem("token") || "";
@@ -31,7 +32,7 @@ let toastTimer;
 function toast(text) { $("toast").textContent = text; $("toast").classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").classList.remove("show"), 5000); }
 async function api(method, path, body) {
   const r = await fetch("/api" + path, { method, headers: { "X-Token": TOKEN, ...(body && { "Content-Type": "application/json" }) }, body: body && JSON.stringify(body) });
-  if (path.endsWith("/csv") && r.ok) return r.blob();
+  if (/\/(csv|audio)$/.test(path) && r.ok) return r.blob();
   const data = await r.json().catch(() => null);
   if (!r.ok) throw new Error(typeof data?.detail === "string" ? data.detail : `Error ${r.status}`);
   return data;
@@ -91,7 +92,7 @@ const configure = async (change) => { live.state = await api("PATCH", "/project"
 
 // Main: the ECU in its loop, the result --------------------------
 let show = {};
-const ICON = { simulated: "M3 5h18v11H3zM9 20h6M12 16v4M7 11h2l1.500-3 3 5 1.500-2h2", plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4", ecu: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", car: "M3 16v-3l2-5a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 4a2 2 0 0 1 1 2v2h-2M9 16h6M5 12h14M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4M17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4", scope: "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0", agent: "M12 4v3M6 8h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1M9.500 12v1.500M14.500 12v1.500M3 12v3M21 12v3" };
+const ICON = { simulated: "M3 5h18v11H3zM9 20h6M12 16v4M7 11h2l1.500-3 3 5 1.500-2h2", plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4", ecu: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", car: "M3 16v-3l2-5a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 4a2 2 0 0 1 1 2v2h-2M9 16h6M5 12h14M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4M17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4", scope: "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0", mic: "M12 4a3 3 0 0 1 3 3v4a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3M6 11a6 6 0 0 0 12 0M12 17v3M9 20h6", agent: "M12 4v3M6 8h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1M9.500 12v1.500M14.500 12v1.500M3 12v3M21 12v3" };
 const icon = (n) => h("span", { class: "tile-icon", "aria-hidden": "true" }, h("svg", { viewBox: "0 0 24 24" }, h("path", { d: ICON[n] })));
 const lane = (label, body, value) => h("div", { class: "lane" }, h("span", { class: "lane-name", title: label }, label), h("svg", { viewBox: "0 0 200 24", preserveAspectRatio: "none", "aria-hidden": "true" }, body), h("span", { class: "lane-value" }, value));
 const tick = (x, cls) => h("line", { x1: x, x2: x, y1: 5, y2: 19, class: cls || "tick" });
@@ -123,7 +124,7 @@ async function startRun() {
   scripts = await api("GET", "/scripts");
   const s = state(), c = s.setup, need = needs(c), level = ["listen", "read", "full"];
   const declared = scripts.diagnostic.find((x) => x.name === c.diagnostic)?.source.match(/^WRITES\s*=\s*\[([^\]]*)\]/m)?.[1].trim();
-  const run = async () => { if (level.indexOf(state().mode) < level.indexOf(need)) await connect(s.project, s.port, need); await api("POST", "/loop", { script: c.emulation, scenario: c.scenario, diagnostic: c.diagnostic, confirmed: Boolean(declared) }); if (view !== "main") await goto("main"); await reload(); };
+  const run = async () => { if (level.indexOf(state().mode) < level.indexOf(need)) await connect(s.project, s.port, need); await launch({ script: c.emulation, scenario: c.scenario, diagnostic: c.diagnostic, confirmed: Boolean(declared) }); if (view !== "main") await goto("main"); await reload(); };
   const more = level.indexOf(s.mode) < level.indexOf(need) && !s.simulated;
   if (!declared && !more) return step("run", run)();
   ask(declared ? "This run changes the ECU" : need === "full" ? "Allow sending to the ECU?" : "Allow reading?", h("div", {}, more && h("p", {}, need === "full" ? "The emulator will send messages to the ECU. Only on an isolated test bench, never on a vehicle." : "The app will ask the ECU with services that only read. Nothing is written."), declared && h("p", {}, `The diagnostic script "${c.diagnostic}" may send: ${declared}. Everything else that writes stays blocked.`)), "Allow and run", step("run", run), need === "full" || Boolean(declared));
@@ -143,7 +144,7 @@ async function main() {
         choose("Scenario", "scenario", "none", scenarioArt(show.scenario, show.diagnostic?.duration_s != null)), h("div", { class: "plus", "aria-hidden": "true" }, "on top of"), choose("Emulation script", "emulation", null, emulationArt(show.emulation)), h("div", { class: "part dbc-line" }, h("span", {}, "DBC"), h("b", {}, `revision ${s.dbc_rev}`), h("span", { class: "muted" }, `${show.messages} messages`), go("Open", "project", "DBC"))),
       h("div", { class: "tile diag" }, h("div", { class: "tile-head" }, icon("scope"), h("div", {}, h("b", {}, "Diagnostic manager"), h("div", { class: "small muted", id: "flow-faults" }))),
         choose("Diagnostic script", "diagnostic", "none", diagnosticArt(show.diagnostic, end)), h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "ECU definitions")), variantPick(), h("p", { class: "small muted", style: "margin:6px 0 0" }, `${defs.dids.length} identifiers, ${defs.dtcs.length} trouble codes known`))),
-      h("div", { class: "agent-wire" }), h("div", { class: "agent-wire" }), h("div", { class: "tile agent", id: "node-agent" }, h("div", { class: "tile-head" }, icon("agent"), h("div", {}, h("b", {}, "AI agent"), h("div", { class: "small muted" }, `adapts DBC r${s.dbc_rev}, scripts and findings`))))),
+      h("div", { class: "agent-wire" }), h("div", { class: "agent-wire" }), instrumentsTile(), h("div", { class: "agent-wire mid" }), h("div", { class: "tile agent", id: "node-agent" }, h("div", { class: "tile-head" }, icon("agent"), h("div", {}, h("b", {}, "AI agent"), h("div", { class: "small muted" }, `adapts DBC r${s.dbc_rev}, scripts and findings, reads the instruments`))))),
     h("div", { id: "report" }), h("div", { id: "charts" })];
 }
 let lastRun = "", drawnRunning = false;
@@ -310,7 +311,7 @@ async function control() {
   setTimeout(updateControls);
   return [accessNote("full", "Signals cannot be sent."),
     card(null, h("div", { class: "row" }, h("span", { id: "ctrl-state", style: "flex:1" }), source,
-      h("button", { class: "primary", id: "ctrl-start", onclick: guard(async () => { await api("POST", "/loop", { script: source.value, note: "Controlled by hand" }); live.state = await api("GET", "/state"); render(); }) }, "Start sending"),
+      h("button", { class: "primary", id: "ctrl-start", onclick: guard(async () => { await launch({ script: source.value, note: "Controlled by hand" }); live.state = await api("GET", "/state"); render(); }) }, "Start sending"),
       h("button", { class: "danger", id: "ctrl-stop", onclick: guard(() => api("DELETE", "/loop")) }, "Stop"), h("button", { onclick: noteObservation }, "Note observation")), state().tips.control && h("p", { class: "muted small", style: "margin:8px 0 0" }, state().tips.control)),
     h("div", { class: "cols control" }, h("div", {},
       !q && pinned.length > 0 && h("section", { class: "card" }, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, "Pinned signals"), h("button", { id: "ctrl-release", onclick: guard(() => api("POST", "/signals", { values: Object.fromEntries(Object.keys(state().loop?.overrides || {}).map((k) => [k, null])) })) }, "Release all")), pinned.map(([m, s]) => signalRow(m, s, true))),
@@ -375,7 +376,7 @@ function reportView(r) {
     r.checks.length > 0 && table(["Signal", "Last sent", "Last read", "Largest deviation", "Ratio", "Result"], r.checks.map((c) => h("tr", {}, cell(c.signal, h("br"), h("small", { class: "muted mono" }, c.did)), num(fmt(c.sent)), num(fmt(c.read)), num(fmt(c.worst)), num(fmt(c.ratio)), cell(badge(c.ok ? "match" : c.text || "deviates", c.ok ? "ok" : "bad"))))),
     r.dtcs ? [list("New trouble codes", r.dtcs.new, "bad"), list("Gone", r.dtcs.gone, "ok"), list("Remaining", r.dtcs.remaining, "warn"), !r.dtcs.new.length && !r.dtcs.remaining.length && h("p", {}, badge("No trouble code stored", "ok"))] : r.state !== "running" && h("p", { class: "muted" }, r.diagnostic ? "The fault memory gave no answer." : "The fault memory was not read, no diagnostic script was chosen.")];
 }
-async function loopCharts() { const box = $("charts"), sid = state().loop?.session; if (box && sid) box.replaceChildren(...charts(await api("GET", `/sessions/${sid}/series`))); }
+async function loopCharts() { const box = $("charts"), sid = state().loop?.session; if (!box || !sid) return; const [series, sound] = await Promise.all([api("GET", `/sessions/${sid}/series`), api("GET", `/sessions/${sid}/sound`)]); box.replaceChildren(...[soundView(sound), charts(series)].flat().filter(Boolean)); }
 // Versions before runs opened a log with every connection. Those that stayed empty are left out.
 const entries = async () => (await api("GET", "/sessions")).filter((s) => s.kind === "run" || s.counts.uds || s.counts.frames || s.readings.length);
 const logTitle = (s) => s.kind === "run" ? `Run ${s.number ?? ""}`.trim() : s.readings.length ? `Read: ${[...new Set(s.readings.map((r) => r.group))].join(", ")}` : "Work by hand";
@@ -395,7 +396,7 @@ const readingView = (r) => card(`${r.group}, read at ${clock(r.t).slice(0, 8)}`,
   table(["Identifier", "Meaning", "Raw"], r.values.map((v) => h("tr", {}, cell(v.name, h("br"), h("small", { class: "muted mono" }, v.did)), cell(v.result === "positive" ? v.fields.map((f) => h("div", {}, v.fields.length > 1 && h("span", { class: "muted" }, f.name + ": "), `${f.value === "" ? "empty" : fmt(f.value)} ${unit(f.unit)}`)) : h("span", { class: "muted" }, v.text)), cell(mono(v.raw || "–"))))));
 async function runDetail(s) {
   const q = new URLSearchParams({ limit: 200, offset: logOffset }); if (logTable === "frames" && logSender) q.set("sender", logSender);
-  const [rows, series] = await Promise.all([api("GET", `/sessions/${s.id}/${logTable}?${q}`), api("GET", `/sessions/${s.id}/series`)]);
+  const [sound, rows, series] = await Promise.all([api("GET", `/sessions/${s.id}/sound`), api("GET", `/sessions/${s.id}/${logTable}?${q}`), api("GET", `/sessions/${s.id}/series`)]);
   const views = {
     uds: () => table(["Time", "Who", "Request", "Response", "Duration", "Result"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(who(r.actor)), cell(mono(r.request)), cell(mono(r.response || "–")), num(fmt(r.ms) + " ms"), cell(r.result.fields?.map((f) => `${f.name}: ${f.label ?? fmt(f.value)} ${f.unit}`).join(", ") || r.result.dtcs?.map((d) => d.sae || d.code).join(", ") || r.result.text || r.result.result)))),
     frames: () => table(["Time", "Sender", "ID", "Data", "Origin"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(r.sender), cell(mono(hex(r.can_id, r.ext))), cell(mono(r.data)), cell(h("small", { class: "muted" }, r.origin))))),
@@ -405,7 +406,7 @@ async function runDetail(s) {
   const source = (label, name, text) => text && h("details", {}, h("summary", {}, `${label}: ${name}`), h("pre", { class: "diff" }, text));
   return [card(null, h("div", { class: "row" }, h("button", { onclick: () => { sessionId = null; render(); } }, "All entries"), h("b", { style: "flex:1" }, `${logTitle(s)} `, h("span", { class: "muted small" }, s.meta.note)), st && h("button", { class: "primary", onclick: again }, "Use this setup again"))),
     s.end && card("Result", reportView(s.end)), st && card("Setup of this run", source("Scenario", st.scenario, st.scenario_source), source("Emulation script", st.script, st.source), source("Diagnostic script", st.diagnostic, st.diagnostic_source), h("p", { class: "small muted" }, `DBC revision ${st.dbc_rev} · scripts as they were at the start of the run`)),
-    s.readings.map(readingView), h("div", {}, charts(series)),
+    s.readings.map(readingView), h("div", {}, soundView(sound), charts(series)),
     card("Log", h("div", { class: "tabs" }, Object.entries({ uds: "Diagnostics", frames: "CAN frames", events: "Events" }).map(([k, l]) => h("button", { class: k === logTable && "active", onclick: () => { logTable = k; logOffset = 0; render(); } }, `${l} (${fmt(s.counts[k])})`)),
       logTable === "frames" && h("select", { "aria-label": "Sender", onchange: (e) => { logSender = e.target.value; logOffset = 0; render(); } }, h("option", { value: "" }, "All senders"), Object.keys(s.senders).map((x) => h("option", { selected: x === logSender }, x))), h("button", { onclick: download }, "As CSV")),
       views[logTable](), h("div", { class: "row end" }, h("button", { disabled: !logOffset, onclick: () => { logOffset -= 200; render(); } }, "Back"), h("button", { disabled: rows.length < 200, onclick: () => { logOffset += 200; render(); } }, "Next")))];
@@ -496,7 +497,8 @@ async function dbcPage() {
 const diffView = (t) => h("pre", { class: "diff" }, t.split("\n").map((l) => h("div", { class: l[0] === "+" ? "add" : l[0] === "-" ? "del" : "" }, l)));
 
 // Chart: one plot per signal, sent and read via UDS on the same axis
-const LINES = { sent: "#0f6cbd", uds: "#e8590c" }, LABEL = { sent: "sent", uds: "read via UDS" };
+const LINES = { sent: "#0f6cbd", uds: "#e8590c", microphone: "#0f6cbd" }, LABEL = { sent: "sent", uds: "read via UDS", microphone: "microphone" };
+const UNIT = { "Sound level": "dBFS", "Main tone": "Hz" };
 function charts(series) {
   const by = {};
   for (const [k, pts] of Object.entries(series)) { const [n, src] = k.split(" · "); (by[n] ??= {})[src] = pts; }
@@ -509,8 +511,10 @@ function chart(name, series) {
   const holder = h("div", { class: "chart" });
   // Redraw instead of stretching, so that text and lines are right at any width
   new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== holder.drawn) { holder.drawn = w; holder.replaceChildren(...plot(name, series, w)); } }).observe(holder);
-  return card(name, h("div", { class: "legend" }, Object.keys(series).map((k) => h("span", {}, h("i", { style: `background:${LINES[k]}` }), LABEL[k]))), holder);
+  return card(UNIT[name] ? `${name} in ${UNIT[name]}` : name, h("div", { class: "legend" }, Object.keys(series).map((k) => h("span", {}, h("i", { style: `background:${LINES[k]}` }), LABEL[k]))), holder);
 }
+// The main tone only exists while there is sound. A line across the silence would invent one.
+function unbroken(p) { const gaps = p.slice(1).map((q, i) => q[0] - p[i][0]), limit = Math.max(0.5, 4 * (quantile(gaps, 0.5) || 0)), out = [[]]; p.forEach((q, i) => { if (i && gaps[i - 1] > limit) out.push([]); out.at(-1).push(q); }); return out; }
 function plot(name, series, W) {
   const all = Object.values(series).flat(), H = 190, L = 48, R = 10, T = 8, B = 22;
   const t0 = Math.min(...all.map((p) => p[0])), t1 = Math.max(...all.map((p) => p[0]), t0 + 0.1), lo = Math.min(0, ...all.map((p) => p[1])), hi = Math.max(...all.map((p) => p[1]), lo + 1);
@@ -519,13 +523,118 @@ function plot(name, series, W) {
   const svg = h("svg", { width: W, height: H, role: "img", "aria-label": `${name} over time` },
     [0, 0.5, 1].map((f) => { const v = lo + (hi - lo) * f; return [h("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "#e5e7eb" }), h("text", { x: L - 6, y: Y(v) + 4, "text-anchor": "end" }, v.toLocaleString("en-GB", { maximumFractionDigits: 1 }))]; }),
     [0, 0.5, 1].map((f) => h("text", { x: X(t0 + (t1 - t0) * f), y: H - 6, "text-anchor": f === 1 ? "end" : f ? "middle" : "start" }, fmt(Math.round((t1 - t0) * f * 10) / 10) + " s")),
-    Object.entries(series).map(([k, p]) => h("polyline", { points: p.map(([t, v]) => `${X(t).toFixed(1)},${Y(v).toFixed(1)}`).join(" "), fill: "none", stroke: LINES[k], "stroke-width": 2, "stroke-linejoin": "round" })), cross);
+    Object.entries(series).flatMap(([k, p]) => (k === "microphone" ? unbroken(p) : [p]).map((q) => [k, q])).map(([k, p]) => h("polyline", { points: p.map(([t, v]) => `${X(t).toFixed(1)},${Y(v).toFixed(1)}`).join(" "), fill: "none", stroke: LINES[k], "stroke-width": 2, "stroke-linejoin": "round" })), cross);
   const move = (e) => { const box = svg.getBoundingClientRect(), x = Math.min(W - R, Math.max(L, (e.clientX - box.left) / box.width * W)), t = t0 + (x - L) / (W - L - R) * (t1 - t0);
     cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible"); tip.hidden = false;
     tip.replaceChildren(h("div", { class: "muted" }, fmt(t - t0) + " s"), ...Object.entries(series).map(([k, p]) => h("div", {}, `${LABEL[k]}: ${fmt(p.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a)[1])}`)));
     tip.style.left = x / W * 100 + "%"; tip.style.transform = x > W / 2 ? "translateX(-110%)" : "translateX(10px)"; };
   svg.addEventListener("pointermove", move); svg.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; });
   return [svg, tip];
+}
+
+// Instruments: the microphone records every run, whoever started it -----------
+const RECORDER = crypto.randomUUID(), QUIET = 1.2;  // s of silence measured before a run
+let mic = null, micText = "", micBad = false, micNow = null, micJob = null, micTest = null, micRun = null, mics = [];
+const micChoice = () => localStorage.getItem("microphone") ?? "default";
+const micReport = (state, text) => api("POST", "/microphone", { state, device: mic?.name || null, text: text || null }).catch(() => {});
+const micError = (e) => ({ NotAllowedError: "Not allowed. Permit the microphone for this page in the browser and in the Windows privacy settings.", NotFoundError: "No microphone found.", OverconstrainedError: "The chosen microphone is not connected.", NotReadableError: "The microphone is used by another program." })[e.name] || e.message;
+function micSay(text, bad = false) { micText = text; micBad = bad; drawMic(); }
+async function findMics() { try { mics = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.deviceId && !["default", "communications"].includes(d.deviceId)); } catch { mics = []; } }
+function micClose() { mic?.close(); mic = micJob = micNow = null; }
+async function micOpen(job) {
+  micClose(); const m = mic = new Microphone(); micJob = job; job.levels = [];
+  const wait = setTimeout(() => { if (!m.context) m.late = true, m.close(); }, 30000);  // nobody answered the question of the browser
+  try {
+    await m.open(micChoice() === "default" ? null : micChoice(), (x) => { if (mic !== m) return; micNow = x; job.levels.push(x.level); if (job.levels.length > 6000) job.levels.shift(); job.heard?.(x); drawMic(x); }, (text) => { if (mic === m) { micClose(); micRun = micRun && { ...micRun, over: true }; micSay(text, true); micReport("error", text); } });
+    if (m.late || mic !== m) throw new Error("The browser did not get an answer for the microphone.");
+    if (!mics.some((d) => d.label)) findMics().then(() => { const el = $("mic-choice"); if (el) el.replaceWith(micPick()); });
+  } catch (e) { m.close(); if (mic === m) mic = micJob = null; throw e; } finally { clearTimeout(wait); }
+}
+// Play: microphone on, a moment of silence as reference, then the run. A missing microphone never stops a run.
+async function launch(body) {
+  if (micChoice() !== "off") {
+    if (micTest) endTest();
+    try { micSay("Measuring the background …"); await micOpen({ kind: "run" }); await new Promise((r) => setTimeout(r, QUIET * 1000)); if (micJob) micJob.background = quantile(micJob.levels.slice(2), 0.5); }
+    catch (e) { const text = micError(e); micSay(text, true); toast(`Run without sound: ${text}`); micReport("error", text); micRun = { failed: true }; }
+  }
+  try { live.state.loop = await api("POST", "/loop", body); } catch (e) { if (micJob?.kind === "run") { micClose(); micSay(""); } micRun = null; throw e; }
+  if (micRun?.failed) micRun = { sid: live.state.loop.session, over: true };
+  followRun();
+}
+function followRun() {
+  const r = state().loop, on = r?.state === "running";
+  if (micRun?.failed) return;
+  if (on && r.session && micRun?.sid !== r.session && micChoice() !== "off") record(r.session);
+  else if (!on && micRun && !micRun.done) { micRun.done = micRun.over = true; if (micJob?.kind === "run") { micClose(); micReport("ready"); } if (micText.startsWith("Recording")) micSay(""); }
+}
+async function record(sid) {
+  const run = micRun = { sid, over: false };
+  try {
+    if (micTest) endTest();
+    if (micJob?.kind !== "run") await micOpen({ kind: "run" });  // started by an agent or in another window
+    if (run.over) return micClose();
+    const job = micJob, before = job.background != null, values = [], blocks = []; let sending = Promise.resolve(), failed = 0;
+    await api("POST", "/microphone/start", { session: sid, recorder: RECORDER, rate: mic.rate, device: mic.name, background: job.background ?? null, before_run: before });
+    const limit = () => (job.background ?? quantile(job.levels, 0.1) ?? -60) + MARGIN;
+    const flush = () => { const v = values.splice(0), pcm = base64(pcm16(blocks.splice(0))); sending = sending.then(async () => { if (run.over) return; try { const { recording } = await api("POST", "/microphone/sound", { recorder: RECORDER, values: v, pcm }); if (!recording) run.over = true; } catch (e) { if (++failed === 3) { run.over = true; micSay(`Recording stopped: ${e.message}`, true); } } }); };
+    job.heard = (x) => { if (run.over) return; values.push([x.t, x.level, x.level >= limit() ? x.tone : null]); blocks.push(x.samples); if (blocks.length >= 3) flush(); };
+    micSay(`Recording run ${state().loop?.number ?? ""}`); micReport("recording");
+  } catch (e) { run.over = true; if (micJob?.kind === "run") micClose(); const text = micError(e); micSay(text, true); if (!text.startsWith("Another window")) micReport("error", text); }
+}
+// Test without a run: listen for some seconds, then say what was heard and play it back
+const TEST = 8;
+async function testMic() {
+  if (micTest) return endTest();
+  if (state().loop?.state === "running") throw new Error("The run is using the microphone");
+  const test = micTest = { blocks: [], tones: [], clipped: false, audio: null };
+  micSay("Waiting for the microphone …");
+  try {
+    await micOpen({ kind: "test", heard: (x) => { test.blocks.push(x.samples); test.tones.push([x.level, x.tone]); test.clipped ||= x.clipped; const left = TEST - test.blocks.length / 10; if (left <= 0) endTest(); else if (test.blocks.length % 5 === 1) micSay(`Listening, ${Math.ceil(left)} s left. Clap, whistle or play a tone.`); } });
+    test.rate = mic.rate; test.name = mic.name;
+  } catch (e) { micTest = null; const text = micError(e); micSay(text, true); micReport("error", text); }
+}
+function endTest() {
+  const t = micTest; micTest = null; if (micJob?.kind === "test") micClose(); if (!t?.blocks.length) return micSay("");
+  const levels = t.tones.slice(2).map((x) => x[0]), quiet = quantile(levels, 0.2), top = t.tones.slice(2).reduce((a, b) => b[0] > a[0] ? b : a, [FLOOR, 0]), above = top[0] - quiet;
+  if (t.audioUrl) URL.revokeObjectURL(t.audioUrl);
+  micPlay = { url: URL.createObjectURL(wav(pcm16(t.blocks), t.rate)) };
+  const silent = !levels.length || top[0] <= -100;
+  micSay(silent ? "The microphone delivers no signal. Is it muted, or blocked in the Windows privacy settings?" : t.clipped ? "Works, but too loud: the signal clips. Move the microphone away or lower its volume in Windows." : above >= MARGIN ? `Works. Heard ${fmt(Math.round(top[1]))} Hz, ${fmt(Math.round(above))} dB above the background.` : "Works, but only the background was heard. Try again and make a sound.", silent || t.clipped);
+  micReport(silent ? "error" : "ready", micText);
+}
+let micPlay = null;
+const micPick = () => pick("Microphone", [["default", "Default microphone"], ...mics.map((d, i) => [d.deviceId, d.label || `Microphone ${i + 1}`]), ["off", "Off, no recording"]], micChoice(), async (v) => { localStorage.setItem("microphone", v); if (micTest) endTest(); micSay(""); micReport(v === "off" ? "off" : "ready"); render(); }, { id: "mic-choice", disabled: state().loop?.state === "running" });
+function instrumentsTile() {
+  if (!mics.length) findMics().then(() => { if (mics.length && $("mic-choice")) $("mic-choice").replaceWith(micPick()); });
+  setTimeout(drawMic);
+  return h("div", { class: "tile instruments", id: "node-instruments" }, h("div", { class: "tile-head" }, icon("mic"), h("div", {}, h("b", {}, "Instruments"), h("div", { class: "small muted" }, "Measure what the ECU does outside the CAN bus"))),
+    h("div", { class: "instrument" }, h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "Microphone")), h("div", { class: "row mic-row" }, micPick(), h("button", { id: "mic-test", disabled: micChoice() === "off", onclick: guard(testMic) }, "Test")),
+        h("p", { class: "small", id: "mic-text", role: "status" }), h("div", { id: "mic-play" })),
+      h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "Sound"), h("span", { id: "mic-value" })), h("div", { class: "meter", "aria-hidden": "true" }, h("i", { id: "mic-level" })), h("canvas", { id: "mic-picture", width: 400, height: 72, "aria-hidden": "true" }))));
+}
+function drawMic(x) {
+  if (!$("node-instruments")) return;
+  const on = state().loop?.state === "running", b = $("mic-test"), text = micText || (micChoice() === "off" ? "Runs are not recorded." : "Records during every run. The recording stays on this computer, AI agents can read it.");
+  if ($("mic-text").textContent !== text) $("mic-text").textContent = text;
+  $("mic-text").classList.toggle("wrong", micBad); $("node-instruments").classList.toggle("on", Boolean(mic));
+  if (b.textContent !== (micTest ? "Stop test" : "Test")) b.textContent = micTest ? "Stop test" : "Test";
+  b.disabled = on || micChoice() === "off";
+  $("mic-level").style.width = `${micNow ? Math.max(0, Math.min(100, micNow.level + 100)) : 0}%`;
+  $("mic-value").textContent = micNow ? `${micNow.level.toFixed(0)} dBFS · ${fmt(Math.round(micNow.tone))} Hz` : "";
+  if (micPlay && !mic && $("mic-play").dataset.url !== micPlay.url) { $("mic-play").dataset.url = micPlay.url; $("mic-play").replaceChildren(h("audio", { controls: true, src: micPlay.url, "aria-label": "Recording of the test" })); }
+  if (x?.spectrum && mic) { const c = $("mic-picture"), g = c.getContext("2d"); g.drawImage(c, -2, 0); for (const k of [2, 1]) column(c, c.width - k, x.spectrum, mic.rate, quantile(micJob.levels.slice(-600), 0.2)); }
+}
+// Result: when was there sound, what was sent at that moment, what does it follow
+function soundView(r) {
+  if (!r) return null;
+  const canvas = h("canvas", { width: 900, height: 140, class: "sound-picture", role: "img", "aria-label": "Spectrum of the recording over time" }), player = h("div", {}), show = guard(async () => { const blob = await api("GET", `/sessions/${r.session}/audio`), url = URL.createObjectURL(blob); player.replaceChildren(h("div", { class: "spectrum" }, canvas, [200, 1000, 5000].map((f) => h("span", { style: `top:${heightOf(f) * 100}%` }, f >= 1000 ? `${f / 1000} kHz` : `${f} Hz`))), h("audio", { controls: true, src: url, "aria-label": "Recording of the run" })); await drawWav(canvas, blob, r.background_db); });
+  if (r.audio && r.seconds <= 300) show();
+  const strength = (v) => v == null ? "–" : v.toFixed(2), signals = (o) => Object.entries(o).slice(0, 4).map(([k, v]) => h("div", {}, `${k.split(".")[1]}: ${fmt(v)}`));
+  return card("Sound", h("p", {}, badge(r.heard ? `sound heard ${r.intervals.length} time${r.intervals.length > 1 ? "s" : ""}` : "no sound above the background", r.heard ? "ok" : ""), ` ${fmt(r.seconds)} s recorded, background ${fmt(r.background_db)} dBFS${r.background_before_run ? "" : " (estimated from the run itself)"}. `, r.simulated && ["The virtual ECU makes no sound, this is the room. ", evidence("simulated")]),
+    player, r.audio && r.seconds > 300 && h("button", { onclick: show }, "Load recording"),
+    r.heard && table(["Start", "Duration", "Loudest", "Main tone", "Sent at the start"], r.intervals.slice(0, 20).map((i) => h("tr", {}, cell(`${fmt(i.start_s)} s`), num(`${fmt(i.duration_s)} s`), num(`+${fmt(i.loudest_above_background_db)} dB`), num(i.tone_hz ? i.tone_max_hz - i.tone_min_hz > 0.1 * i.tone_hz ? `${fmt(i.tone_min_hz)} to ${fmt(i.tone_max_hz)} Hz` : `${fmt(i.tone_hz)} Hz` : "–"), cell(signals(i.signals_at_start))))),
+    r.intervals.length > 20 && h("p", { class: "small muted" }, `and ${r.intervals.length - 20} more`),
+    r.follows.length > 0 && [h("h4", {}, "Changes together with"), table(["Signal", "Level", "Main tone"], r.follows.slice(0, 8).map((f) => h("tr", {}, cell(f.signal), num(strength(f.level)), num(strength(f.tone))))), h("p", { class: "small muted" }, "1 rises together, -1 opposite, 0 no relation. A hint, not a proof: signals that move at the same time look alike.")]);
 }
 
 // Findings -------------------------------------------------------------------
@@ -602,7 +711,7 @@ function connectLive() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/live`);
   ws.onopen = () => ws.send(TOKEN);
   ws.onmessage = (e) => {
-    live = JSON.parse(e.data); header();
+    live = JSON.parse(e.data); header(); followRun();
     if (view === "control") updateControls();
     watchBits();
     if (view === "main") updateMain();

@@ -75,3 +75,7 @@ Owner, 2026-12. They are symbols and in reach on every page. The connection symb
 ### DEC-021 – Checksum tables belong to the profile
 Asked for by the owner, 2026-12: every emulation script gets counter and checksum. The emulator fills byte 0 from `crc` in the profile, a script can replace it or
 switch it off with `crc=False` to try a wrong one.
+
+### DEC-022 – Instruments, with the microphone as the first one
+Owner, 2026-12: more bench hardware, first the microphone to record and evaluate the sound, also for the AI agent. It starts with Play and has a test of its own.
+Proposed: the name Instruments; the switch stays with the human, because a microphone also hears the room; agents get values, evaluation and the file.

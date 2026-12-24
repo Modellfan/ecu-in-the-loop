@@ -11,6 +11,7 @@
 *.sav*
 *.asc
 *.blf
+*.wav
 *.sqlite*
 *.zip
 *.gz

@@ -15,6 +15,7 @@ from .diagnostics import Diagnostics
 from .emulator import SILENT, load_script, manual_script, parse_script, preview
 from .evidence import evidence
 from .findings import Findings
+from .instruments import Microphone
 from .loop import LoopRun
 from .profile import Profile
 from .session import Session, SessionStore
@@ -35,6 +36,7 @@ class App:
         self.fictional = [k for k, d in data.items() if d["transport"].get("status") == "simulated"]
         self.lock, self._logs = threading.RLock(), threading.Lock()
         self.bus = self.diag = self.run = self.session = None
+        self.microphone = Microphone()
         self.agent_allowed = False
         self._screens = 0
         self._bench = threading.Lock()
@@ -162,6 +164,7 @@ class App:
     def _new_log(self, actor, note="", number=None):
         with self._logs:
             old = self.session
+            self.microphone.finish()
             self.session = Session(self.store.folder, {
                 "project": self.project, "number": number, "profile": self.profile.id, "variant": self.profile.variant, "adapter": self.bus.adapter.name,
                 "simulated": self.bus.adapter.simulated, "mode": self.bus.mode, "actor": actor, "note": note,
@@ -181,6 +184,7 @@ class App:
         if self.bus:
             self.bus.close()
             self.bus = None
+        self.microphone.finish()
         if self.session:
             self.session.close()
             self.session = None
@@ -412,6 +416,14 @@ class App:
         return types.SimpleNamespace(identify=identify, read=read, keep=lambda group, since: self.reading(who, group, since),
                                      listen=lambda seconds, wait: bench.listen(self.bus, self.dbc.load()[1], seconds, self.profile.data.get("known_frames", []), wait))
 
+    # Instruments ------------------------------------------------------------
+    def record(self, session_id, recorder, rate, device, background, before_run):
+        """The microphone of the browser joins the active run."""
+        with self._logs:
+            if not self.run or not self.run.running or session_id != self.session.id or self.run.report.get("session") != session_id:
+                raise ValueError("This run is over")
+            self.microphone.start(self.session, recorder, rate, device, background, before_run)
+
     def hold(self, actor, on):
         with self.lock:
             if not self.run or not self.run.running:
@@ -437,5 +449,5 @@ class App:
         return {"port": self.port, "picked": self.picked, "bench": self.bench, "profile": p.id, "profile_name": self.projects[self.project]["name"], "ecu_name": p.data["name"], "profiles": self.names, "fictional": self.fictional, "variant": p.variant,
                 "variants": p.data["variants"], "transport": t, "tips": p.data.get("tips", {}), "project": self.project, "projects": self.projects, "setup": self.setup, "folder": str(self.workspace / self.project), "profile_folder": str(p.folder), "adapter": self.bus.adapter.name,
                 "simulated": self.bus.adapter.simulated, "mode": self.bus.mode, "adapter_note": self.bus.adapter.note, "adapter_error": self.bus.adapter.error, "agent_allowed": self.agent_allowed, "session": self.session.id,
-                "dbc_rev": self.dbc.history()[-1]["rev"], "loop": self.run.report if self.run else None,
+                "dbc_rev": self.dbc.history()[-1]["rev"], "loop": self.run.report if self.run else None, "instruments": {"microphone": self.microphone.status},
                 "approvals": [a for a in self.diag.approvals.values()][-20:]}

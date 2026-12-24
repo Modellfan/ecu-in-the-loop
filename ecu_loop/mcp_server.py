@@ -10,7 +10,7 @@ from .app import ROOT
 mcp = MCPServer("ecu-in-the-loop", instructions=(
     "Tools for an ECU on the test bench. Writing services wait for approval by the human. "
     "A project holds the DBC, scripts and logs. A run combines an emulation script (cyclic messages), an optional scenario (changes over time) and a "
-    "diagnostic script (what is asked meanwhile). Loop: change one of them and say why, start run_loop, evaluate loop_report, use dbc_restore if it got worse."))
+    "diagnostic script (what is asked meanwhile). Loop: change one of them and say why, start run_loop, evaluate loop_report and, if a microphone recorded, sound, use dbc_restore if it got worse."))
 
 
 def call(method, path, body=None, **params):
@@ -151,6 +151,22 @@ def sessions() -> list | dict:
 def session_rows(session_id: str, table: str, limit: int = 200, offset: int = 0, sender: str | None = None, can_id_hex: str | None = None) -> list | dict:
     """Rows of a session. table: frames, uds, events or samples."""
     return call("GET", f"/sessions/{session_id}/{table}", limit=limit, offset=offset, sender=sender, can_id=can_id_hex)
+
+
+@mcp.tool()
+def sound(session_id: str) -> dict | None:
+    """What the microphone heard during a run: when there was sound, how loud, which main tone, the signals sent at its start and the signals it follows.
+
+    None: no recording. status()["instruments"] tells whether the browser of the human can record. The virtual ECU makes no sound, such recordings are the room.
+    Level and main tone over time are in session_rows(table="samples") as "Sound level" (dBFS) and "Main tone" (Hz). "audio" is the WAV file on this computer.
+    """
+    return call("GET", f"/sessions/{session_id}/sound")
+
+
+@mcp.tool()
+def sound_spectrum(session_id: str, at_s: float, count: int = 8) -> dict:
+    """The strongest tones in Hz and dBFS at a time of the run, for example at_s=12.5. Shows the harmonics behind the main tone."""
+    return call("GET", f"/sessions/{session_id}/spectrum", at=at_s, count=count)
 
 
 @mcp.tool()

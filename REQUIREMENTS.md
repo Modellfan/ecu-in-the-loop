@@ -32,4 +32,6 @@ or fully testable without it). All wishes come from the owner, the wording and c
 | REQ-026 | The DBC is shown as a picture. | Bytes as rows, bits as columns, signals as named blocks with live values; unknown messages of the bus appear with the bits that change; text and history remain | implemented |
 | REQ-027 | A run shows when the fault memory changed. | Time, code, state, switched off messages and scenario values are listed | implemented |
 | REQ-028 | The DBC view shows where each message and signal comes from and how it was checked. | Tick, source, method, confidence, reviews and comments per message; documented and verified on the ECU look different; simulated results verify nothing | implemented |
+| REQ-029 | The app records and evaluates the sound the ECU makes. | Play switches the microphone on, the end of the run switches it off; start, loudness, tone and related signals are in the result; works for runs of agents; a missing microphone does not stop a run | implemented, tested with an artificial tone |
+| REQ-030 | The microphone can be tested without a run. | Test shows level and spectrum, says what was heard and plays it back | implemented |
 | REQ-016 | The repository contains no manufacturer data. | Check blocks forbidden folders, types, archives, object names and VINs in the whole history | verified by tests |

@@ -20,6 +20,9 @@ Tested against a built-in virtual ECU (`profiles/demo`, fictional). **Not yet te
 | Runs | Every run with setup, result, charts and full log, next to what was read by hand. Load the setup of an old run again, export as CSV |
 | Project | Everything a run is built from: ECU definitions, interface, DBC revisions (bit layout with live values, origin and check of every message, text, history), live bus, scripts and findings with source and confidence |
 
+The microphone of the computer is the first of the **instruments** on the Main page. It records every run, whoever started it, and shows when there was sound,
+which tone, and which signals it follows. *Test* checks it without a run. Recordings stay in the project folder on your computer.
+
 Run, Hold, Stop and the connection (simulation or real hardware) are symbols in the header of every page.
 
 A run combines three scripts. Any scenario works with any emulation script that sends the messages it names.
