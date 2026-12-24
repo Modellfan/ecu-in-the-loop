@@ -260,3 +260,18 @@ def test_preview_shows_a_broken_script_instead_of_failing(client, app):
     app.save_script("human", "bad", SCENARIO.replace("Motion.Speed", "Motion.Nope"), "scenario")
     app.configure("human", scenario="bad")
     assert "Motion.Nope" in client.get("/api/preview", headers=client.human).json()["scenario"]["error"]
+
+
+def test_every_run_starts_clean(app):
+    app.start_loop("human", "vehicle", diagnostic=None)
+    app.set_signals("human", {"Motion.Speed": 7})
+    first = app.run.report["session"]
+    assert wait_for(lambda: app.bus.overview())
+    app.run.stop()
+    app.start_loop("human", "silent", diagnostic=None)
+    second = app.run.report
+    assert second["session"] != first and second["overrides"] == {} and second["muted"] == []
+    assert not [m for m in app.bus.overview() if m["sender"] == "emulator"]
+    app.run.stop()
+    assert not [f for f in app.store.rows(second["session"], "frames") if f["sender"] == "emulator"]
+    assert app.store.rows(first, "frames")

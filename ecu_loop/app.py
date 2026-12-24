@@ -390,6 +390,7 @@ class App:
                 raise PermissionError("Writing needs a connection with full access")
             number = self.store.next_number()
             self._new_log(actor, note, number)
+            self.bus.forget()
             self.run = LoopRun(self.bus, self.diag, self.profile, db, rev, parts["emulation"], actor, note, scenario=parts["scenario"],
                                diagnostic=parts["diagnostic"], allowed=allowed, ended=lambda: self._new_log("human"),
                                tools=self._run_tools())

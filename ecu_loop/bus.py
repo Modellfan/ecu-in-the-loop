@@ -69,6 +69,12 @@ class Bus:
         for callback in tuple(self._listeners):
             callback(frame)
 
+    def forget(self):
+        """Starts counting anew, so that a run only shows its own messages. The logs keep everything."""
+        with self._lock:
+            self.stats.clear()
+            self.recent.clear()
+
     def overview(self):
         with self._lock:
             return [s["frame"].json() | {"count": s["count"], "period_ms": round(s["period_ms"], 1) if s["period_ms"] else None}
