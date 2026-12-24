@@ -343,7 +343,8 @@ function reaction() {
   const f = active && s.loop.faults, map = (l) => Object.fromEntries(l.map((d) => [d.code, d]));
   // the diagnostic script of the run already reads the fault memory, then this page does not ask again
   if (f && f.t !== watch.ft) { if (watch.run !== s.loop.session) { watch.first = map(f.first); watch.run = s.loop.session; watch.since = Date.now(); } watch.ft = f.t; watch.last = map(f.now); watch.error = null; watch.t = Date.now(); }
-  if (watch.on && active && !watch.busy && Date.now() - (watch.t || 0) > (f ? 5000 : 3000)) readFaults();
+  // a silent run promises that nothing is sent, so only the button asks then
+  if (watch.on && active && s.loop.script !== "silent" && !watch.busy && Date.now() - (watch.t || 0) > (f ? 5000 : 3000)) readFaults();
   const key = JSON.stringify([watch.last, watch.first, watch.error, watch.on, s.mode, active, active && s.loop.muted]); if (watch.key === key && box.childElementCount) return; watch.key = key;
   const now = watch.last || {}, first = watch.first || {}, list = Object.values(now).sort((a, b) => b.active - a.active || a.code.localeCompare(b.code));
   const change = (d) => { const f = first[d.code]; return !f ? ["new", "bad"] : f.active && !d.active ? ["no longer active", "ok"] : !f.active && d.active ? ["active again", "bad"] : null; };
@@ -354,7 +355,7 @@ function reaction() {
   const auto = h("input", { type: "checkbox", checked: watch.on, onchange: () => { watch.on = auto.checked; watch.key = null; reaction(); } });
   const act = list.filter((d) => d.active).length;
   box.replaceChildren(h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, "Reaction of the ECU"), h("button", { disabled: s.mode === "listen" || watch.busy, onclick: readFaults }, "Read")),
-    h("label", { class: "small row", style: "margin:6px 0" }, auto, "Read again every 3 s while sending"),
+    h("label", { class: "small row", style: "margin:6px 0" }, auto, "Read again every 3 s while sending, never in a silent run"),
     watch.error ? h("p", {}, badge(watch.error, "bad")) : !watch.last ? h("p", { class: "muted" }, "Fault memory not read yet.") : h("p", {}, badge(`${act} active`, act ? "bad" : "ok"), " ", badge(`${list.length - act} stored`), h("span", { class: "small muted" }, ` compared with ${new Date(watch.since).toLocaleTimeString("en-GB")}`), " ", h("button", { class: "link", onclick: () => { watch.first = watch.last; watch.since = Date.now(); watch.key = null; reaction(); } }, "Compare from now")),
     ...gone.map((d) => row({ ...d, active: false }, ["gone", "ok"])), ...list.map((d) => row(d, change(d))));
 }
