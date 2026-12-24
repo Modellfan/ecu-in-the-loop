@@ -177,7 +177,7 @@ class Emulator:
                 due, i, function = heapq.heappop(heap)
                 if due - start >= self.script.duration:
                     break
-                if (wait := due - time.perf_counter()) > 0 and self._stop.wait(wait):
+                if self._wait(due):
                     break
                 now = time.perf_counter()
                 row = self.timing[function.__name__]
@@ -192,6 +192,20 @@ class Emulator:
             self.error = f"{type(exc).__name__} in {self.net._function}: {exc}"
             if self.bus.session:
                 self.bus.session.event("emulator", "error", text=self.error)
+
+    def _wait(self, due):
+        """Waits until `due`, True if the run was stopped meanwhile.
+
+        Event.wait can be off by 16 ms on Windows, time.sleep uses a precise timer. So only the coarse part waits on the event.
+        """
+        while (left := due - time.perf_counter()) > 0:
+            if left > 0.05:
+                self._stop.wait(left - 0.03)
+            else:
+                time.sleep(left)
+            if self._stop.is_set():
+                return True
+        return self._stop.is_set()
 
     @property
     def running(self):

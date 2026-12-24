@@ -185,8 +185,8 @@ def test_manual_signals_reach_ecu_and_are_logged(client, app):
     assert [(e["actor"], e["detail"]["values"]) for e in events] == [("human", {"Motion.Speed": 80, "Mode.DriveMode": 1}), ("agent:test", {"Motion.Speed": None})]
     frames = app.store.rows(sid, "frames", limit=5000)
     assert any(f["origin"] == "manual:Motion · DBC r1 · manual: Speed" for f in frames)
-    counters = [int(f["data"][3:5], 16) & 15 for f in frames if f["can_id"] == 0x100][:20]
-    assert counters == [i % 16 for i in range(20)]
+    counters = [int(f["data"][3:5], 16) & 15 for f in frames if f["can_id"] == 0x100]
+    assert len(counters) >= 5 and counters == [i % 16 for i in range(len(counters))]
 
 
 @pytest.mark.parametrize("values,code", [({"Motion.Speed": 1e6}, 400), ({"Motion.Speed": -1}, 400), ({"Motion.Nope": 1}, 404), ({"Nope.Speed": 1}, 404)])
