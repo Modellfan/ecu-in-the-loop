@@ -31,8 +31,10 @@ CAN simulation, diagnostics, run scripts and measurement logging are separate mo
   `WRITES` at the start of each run.
 - **Projects** live in `private/workspace/<project>`: `project.json`, `dbc`, `scripts`, `sessions`, `readings.jsonl`, findings. The remembered interface is only offered,
   a real bus is never opened without a click. A `runs` folder of earlier versions is copied to `scripts/emulation` and left in place.
-- **Prepared runs** come from `plan` in the profile until the project has its own `plan.json`. The emulation script `silent` sends nothing, so such runs
-  only need read access. The pictures on the Main page come from `emulator.preview`, which runs the scripts against a bus that goes nowhere.
+- **Pictures on the Main page** come from `emulator.preview`, which runs the scripts against a bus that goes nowhere. The emulation script `silent` sends
+  nothing, so such runs only need read access.
+- **Evidence in the DBC view** comes from `evidence.py`. A finding belongs to a message or signal if its topic names it, for example `message.0x0A8.layout`.
+  Only a review or a measurement on real hardware gives the filled tick. A check of an older revision expires when that part of the DBC changes.
 - **Logs** appear with the first action, so connecting alone leaves nothing behind.
 - **Manual signals:** a value set by hand stays until it is released. If the last browser disappears, those signals return to
   their idle values after 3 seconds and the messages keep running.

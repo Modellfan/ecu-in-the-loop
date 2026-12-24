@@ -254,37 +254,5 @@
  ],
  "identify": [
   "0xF189"
- ],
- "plan": [
-  {
-   "id": "identify",
-   "title": "Identify the ECU",
-   "goal": "Find out which ECU and variant this is and which faults it has stored.",
-   "look": "Variant and coding.",
-   "hint": "Listens for 10 s, then only reads.",
-   "emulation": "silent",
-   "scenario": null,
-   "diagnostic": "identify"
-  },
-  {
-   "id": "speed_ramp",
-   "title": "Speed ramp",
-   "goal": "Compare what we send with what the ECU reads back.",
-   "look": "One signal is read back with half the value: a wrong factor in the DBC.",
-   "hint": "",
-   "emulation": "vehicle",
-   "scenario": "speed_ramp",
-   "diagnostic": "standard"
-  },
-  {
-   "id": "message_dropout",
-   "title": "Message missing",
-   "goal": "Find out how the ECU reacts when a message disappears.",
-   "look": "Which fault appears, and how long after the message stopped.",
-   "hint": "",
-   "emulation": "vehicle",
-   "scenario": "message_dropout",
-   "diagnostic": "standard"
-  }
  ]
 }

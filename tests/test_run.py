@@ -196,14 +196,14 @@ def test_identify_run_needs_only_read_access_and_never_writes(app):
     with pytest.raises(PermissionError, match="read access"):
         app.start_loop("human", "silent", diagnostic="who")
     app.connect("human", "demo", mode="read")
-    app.start_loop("human", "silent", diagnostic="who", step="identify")
+    app.start_loop("human", "silent", diagnostic="who")
     report = finish(app)
     assert report["state"] == "done", report["error"]
-    assert report["identify"]["variant"] == "DEMO_001" and report["listen"]["seconds"] == 0.2 and report["dtcs"] is not None
+    assert report["identify"]["variant"] == "DEMO_001" and report["listen"]["seconds"] == 0.2
     frames = [bytes.fromhex(f["data"].replace(" ", "")) for f in app.store.rows(report["session"], "frames") if f["sender"] != "ecu (simulated)"]
-    assert {f[1] for f in frames if f[0] >> 4 == 0} == {0x22, 0x19}
+    assert {f[1] for f in frames if f[0] >> 4 == 0} == {0x22}
     entry = next(x for x in app.store.list() if x["id"] == report["session"])
-    assert entry["readings"][0]["group"] == "Coding" and entry["meta"]["step"] == "identify"
+    assert entry["readings"][0]["group"] == "Coding"
 
 
 def test_silence_ends_the_identify_run_after_one_request(app):
@@ -217,7 +217,8 @@ def test_silence_ends_the_identify_run_after_one_request(app):
 
 
 def test_stop_interrupts_listening(app):
-    app.start_loop("human", "silent", diagnostic="identify")
+    app.save_script("human", "who", QUICK_IDENTIFY.replace("0.2", "10"), "diagnostic")
+    app.start_loop("human", "silent", diagnostic="who")
     assert wait_for(lambda: app.run.report["activity"] == "Listening for 10 s")
     app.run.stop()
     assert finish(app, 3)["state"] == "stopped"
@@ -239,24 +240,20 @@ def test_timeline_names_the_missing_message(app):
     assert line[-1]["state"] == "stored" and line[-1]["off"] == []
 
 
-def test_prepared_runs_fill_the_setup(client, app):
-    plan = client.get("/api/plan", headers=client.agent).json()
-    assert plan[0]["id"] == app.setup["step"] == "identify" and app.setup["emulation"] == "silent"
-    s = client.patch("/api/project", json={"step": "message_dropout"}, headers=client.human).json()["setup"]
-    assert (s["step"], s["emulation"], s["scenario"]) == ("message_dropout", "vehicle", "message_dropout")
+def test_new_project_starts_with_identification(app):
+    assert (app.setup["emulation"], app.setup["scenario"], app.setup["diagnostic"]) == ("silent", None, "identify")
+    app.connect("human", "demo", mode="read")
+    app.start_loop("human", "silent", diagnostic="identify")
+    report = finish(app)
+    assert report["identify"]["variant"] == "DEMO_001" and report["listen"] is None and report["dtcs"] is None
+
+
+def test_preview_shows_what_the_scripts_do(client):
+    client.patch("/api/project", json={"emulation": "vehicle", "scenario": "message_dropout"}, headers=client.human)
     show = client.get("/api/preview", headers=client.human).json()
     assert show["scenario"]["off"]["Drive"][0] == pytest.approx(3, abs=0.1) and {"name": "motion", "every_ms": 100, "messages": ["Motion"]} in show["emulation"]["tasks"]
-    assert client.patch("/api/project", json={"scenario": "speed_ramp"}, headers=client.human).json()["setup"]["step"] is None
+    client.patch("/api/project", json={"scenario": "speed_ramp"}, headers=client.human)
     assert max(p[1] for p in client.get("/api/preview", headers=client.human).json()["scenario"]["curves"]["Drive.MotorSpeed"]) == 6000
-    assert client.patch("/api/project", json={"step": "nope"}, headers=client.human).status_code == 404
-
-
-def test_agent_can_prepare_runs(client, app):
-    step = {"id": "mine", "title": "Mine", "emulation": "vehicle", "scenario": "speed_ramp"}
-    assert client.put("/api/plan", json=[step | {"scenario": "nope"}], headers=client.agent).status_code == 404
-    assert client.put("/api/plan", json=[step, step], headers=client.agent).status_code == 400
-    assert client.put("/api/plan", json=[step], headers=client.agent).status_code == 200
-    assert [s["id"] for s in app.plan] == ["mine"]
 
 
 def test_preview_shows_a_broken_script_instead_of_failing(client, app):

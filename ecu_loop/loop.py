@@ -8,7 +8,7 @@ from .emulator import Emulator, idle
 
 
 class LoopRun:
-    def __init__(self, bus, diagnostics, profile, db, rev, script, actor, note="", *, scenario=None, diagnostic=None, allowed=(), ended=None, tools=None, step=None):
+    def __init__(self, bus, diagnostics, profile, db, rev, script, actor, note="", *, scenario=None, diagnostic=None, allowed=(), ended=None, tools=None):
         self.bus, self.diag, self.checks = bus, diagnostics, [c for c in profile.data.get("checks", []) if profile.did(c["did"])]
         self.actor, self.rev, self.script, self.scenario, self.diagnostic = actor, rev, script, scenario, diagnostic
         self.emulator = Emulator(bus, db, rev, script, scenario)
@@ -17,7 +17,7 @@ class LoopRun:
         self._report = {"state": "running", "actor": actor, "note": note, "script": script.name, "script_sha256": script.sha256,
                         "scenario": scenario and scenario.name, "diagnostic": diagnostic and diagnostic.name, "writes": sorted(allowed),
                         "dbc_rev": rev, "duration_s": duration if math.isfinite(duration) else None, "progress": 0.0, "t": 0.0, "held": False,
-                        "step": step, "activity": None, "timeline": [], "listen": None, "identify": None,
+                        "activity": None, "timeline": [], "listen": None, "identify": None,
                         "overrides": {}, "muted": [], "checks": [], "faults": None, "dtcs": None, "simulated": bus.adapter.simulated}
         self._results = {}
         self._owner = {}

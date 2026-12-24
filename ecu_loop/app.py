@@ -13,6 +13,7 @@ from .bus import MODES, Bus, SlcanAdapter
 from .dbc_store import DbcStore
 from .diagnostics import Diagnostics
 from .emulator import SILENT, load_script, manual_script, parse_script, preview
+from .evidence import evidence
 from .findings import Findings
 from .loop import LoopRun
 from .profile import Profile
@@ -21,11 +22,8 @@ from .sim_ecu import SimAdapter
 
 ROOT = Path(__file__).resolve().parent.parent
 KINDS = ("emulation", "scenario", "diagnostic")  # what a run is made of
-IDENTIFY_STEP = {"id": "identify", "title": "Identify the ECU", "emulation": "silent", "scenario": None, "diagnostic": "identify",
-                 "goal": "Find out which ECU and variant this is, what it sends on its own and which faults it has stored.",
-                 "look": "Variant, part number, coding, and the messages it sends unasked.", "hint": "Listens for 10 s, then only reads. Nothing is written."}
 BUILTIN = {("diagnostic", "standard"): STANDARD, ("diagnostic", "identify"): IDENTIFY}
-START = {"step": None, "emulation": "manual", "scenario": None, "diagnostic": "standard", "port": None}
+START = {"emulation": "silent", "scenario": None, "diagnostic": "identify", "port": None}  # a new project starts by asking who the ECU is
 
 
 class App:
@@ -58,27 +56,7 @@ class App:
     def setup(self):
         """What the next run uses, and the interface the project was last used with."""
         saved = self.projects[self.project].get("setup", {})
-        first = {k: self.plan[0][k] for k in KINDS} | {"step": self.plan[0]["id"]} if self.plan and "emulation" not in saved else {}
-        return START | {"emulation": self.profile.data.get("default_run") or START["emulation"]} | first | saved
-
-    @property
-    def plan(self):
-        """Prepared runs. They come with the ECU definitions until the project has its own list."""
-        path = self.workspace / self.project / "plan.json"
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else self.profile.data.get("plan") or [IDENTIFY_STEP]
-
-    def save_plan(self, actor, steps):
-        db, seen = self.dbc.load()[1], set()
-        for s in steps:
-            if not re.fullmatch(r"[a-z0-9_]{1,60}", s["id"]) or s["id"] in seen or not s["title"].strip():
-                raise ValueError(f"Step {s['id']}: needs a title and its own id with lowercase letters, digits and _")
-            seen.add(s["id"])
-            for kind in KINDS:
-                if s[kind] or kind == "emulation":
-                    self._load(kind, s[kind] or "", db)
-        (self.workspace / self.project / "plan.json").write_text(json.dumps(steps, ensure_ascii=False, indent=1), encoding="utf-8")
-        self.session.event(actor, "plan_saved", steps=[s["id"] for s in steps])
-        return steps
+        return START | {k: v for k, v in saved.items() if k in START}
 
     def preview(self):
         """What the chosen scripts will do. A script with an error says so instead of blocking the page."""
@@ -100,13 +78,6 @@ class App:
         path.write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
 
     def configure(self, actor, **setup):
-        if step := setup.get("step"):
-            found = next((s for s in self.plan if s["id"] == step), None)
-            if not found:
-                raise KeyError(f"prepared run {step}")
-            setup = {k: found[k] for k in KINDS} | {"step": step}
-        else:
-            setup["step"] = None  # own combination
         for kind in KINDS:
             if setup.get(kind):
                 self._load(kind, setup[kind], self.dbc.load()[1])
@@ -188,11 +159,11 @@ class App:
             raise ValueError("The active run writes its own log")
         return self._new_log(actor, note)
 
-    def _new_log(self, actor, note="", number=None, step=None):
+    def _new_log(self, actor, note="", number=None):
         with self._logs:
             old = self.session
             self.session = Session(self.store.folder, {
-                "project": self.project, "number": number, "step": step, "profile": self.profile.id, "variant": self.profile.variant, "adapter": self.bus.adapter.name,
+                "project": self.project, "number": number, "profile": self.profile.id, "variant": self.profile.variant, "adapter": self.bus.adapter.name,
                 "simulated": self.bus.adapter.simulated, "mode": self.bus.mode, "actor": actor, "note": note,
                 "dbc_rev": self.dbc.history()[-1]["rev"]})
             self.bus.session = self.session
@@ -308,14 +279,26 @@ class App:
         """Measurements get the current session as evidence. In the simulation they are marked as such."""
         if (entry.get("source") or {}).get("kind") in ("measurement", "can_log"):
             entry = entry | {"session": entry.get("session") or self.session.id, "simulated": self.bus.adapter.simulated}
-        finding = self.findings.add(actor, entry)
-        self.session.event(actor, "finding", **{k: finding[k] for k in ("id", "topic", "statement", "value", "source", "confidence")})
+        rev = entry.get("dbc_rev") or self.dbc.history()[-1]["rev"]
+        finding = self.findings.add(actor, entry | {"dbc_rev": rev})
+        self.session.event(actor, "finding", **{k: finding[k] for k in ("id", "topic", "statement", "value", "source", "method", "confidence")})
         return finding
 
     def review_finding(self, actor, finding, status, reason):
-        out = self.findings.review(actor, finding, status, reason)
+        out = self.findings.review(actor, finding, status, reason, self.dbc.history()[-1]["rev"])
         self.session.event(actor, "finding_review", id=finding, status=status, reason=reason)
         return out
+
+    def evidence(self, rev=None):
+        """Origin and check of every message and signal in a DBC revision."""
+        known, cache = {r["rev"] for r in self.dbc.history()}, {}
+
+        def revision(number):
+            if number in known and number not in cache:
+                cache[number] = self.dbc.describe(number)["messages"]
+            return cache.get(number)
+        shown = self.dbc.describe(rev)
+        return {"rev": shown["rev"], "messages": evidence(shown["messages"], self.findings.list(), revision)}
 
     # Run scripts ------------------------------------------------------------
     def _script(self, kind, name):
@@ -384,7 +367,7 @@ class App:
             if not self._screens and self.run and self.run.running:
                 self.run.human_left()
 
-    def start_loop(self, actor, name, rev=None, note="", *, scenario=None, diagnostic="standard", confirmed=False, step=None):
+    def start_loop(self, actor, name, rev=None, note="", *, scenario=None, diagnostic="standard", confirmed=False):
         """`confirmed`: the human has seen and allowed the writing requests the diagnostic script declares."""
         with self.lock:
             if self.run and self.run.running:
@@ -402,10 +385,10 @@ class App:
             if allowed and self.bus.mode != "full":
                 raise PermissionError("Writing needs a connection with full access")
             number = self.store.next_number()
-            self._new_log(actor, note, number, step)
+            self._new_log(actor, note, number)
             self.run = LoopRun(self.bus, self.diag, self.profile, db, rev, parts["emulation"], actor, note, scenario=parts["scenario"],
                                diagnostic=parts["diagnostic"], allowed=allowed, ended=lambda: self._new_log("human"),
-                               tools=self._run_tools(), step=step)
+                               tools=self._run_tools())
             self.run._report["number"] = number
             self.run._report["session"] = self.session.id
             self.run.start()
@@ -419,9 +402,8 @@ class App:
             found = bench.identify(self.diag, who)
             if found["variant"]:
                 self.select_variant(who, found["variant"])
-            faults = self.diag.read_dtcs(who) if found["reachable"] else None
-            found["findings"] = self._bench_findings(who, {"simulated": self.bus.adapter.simulated, "identify": found, "dtcs": faults, "session": self.session.id})
-            return found, faults
+            found["findings"] = self._bench_findings(who, {"simulated": self.bus.adapter.simulated, "identify": found, "dtcs": None, "session": self.session.id})
+            return found
 
         def read(did):
             r = self.diag.read_did(who, did)

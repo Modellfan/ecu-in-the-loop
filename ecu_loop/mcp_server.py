@@ -83,27 +83,15 @@ def run_script_save(kind: str, name: str, source: str) -> dict:
 
 
 @mcp.tool()
-def run_loop(script: str, note: str, scenario: str | None = None, diagnostic: str = "standard", dbc_rev: int | None = None, step: str | None = None) -> dict:
-    """Starts a run: send vehicle messages, let the diagnostic script ask the ECU, compare the fault memory. script 'manual' keeps all DBC messages alive until loop_stop."""
-    return call("POST", "/loop", {"script": script, "scenario": scenario, "diagnostic": diagnostic, "step": step, "note": note, "dbc_rev": dbc_rev})
+def run_loop(script: str, note: str, scenario: str | None = None, diagnostic: str = "standard", dbc_rev: int | None = None) -> dict:
+    """Starts a run: send vehicle messages, let the diagnostic script ask the ECU, compare the fault memory. script 'silent' sends nothing, 'manual' keeps all DBC messages alive until loop_stop."""
+    return call("POST", "/loop", {"script": script, "scenario": scenario, "diagnostic": diagnostic, "note": note, "dbc_rev": dbc_rev})
 
 
 @mcp.tool()
 def loop_report() -> dict | None:
     """Result of the active or last run."""
     return call("GET", "/loop")
-
-
-@mcp.tool()
-def run_plan() -> list | dict:
-    """The prepared runs of the project: goal, scripts, what to look for. Pass the id as step to run_loop."""
-    return call("GET", "/plan")
-
-
-@mcp.tool()
-def run_plan_save(steps: list[dict]) -> list | dict:
-    """Replaces the prepared runs. Each step: id, title, goal, look, hint, emulation, scenario, diagnostic. Emulation "silent" sends nothing."""
-    return call("PUT", "/plan", steps)
 
 
 @mcp.tool()
@@ -131,13 +119,20 @@ def findings() -> list | dict:
 
 
 @mcp.tool()
-def finding_add(topic: str, statement: str, source_kind: str, source_ref: str, confidence: str, value: str | None = None) -> dict:
+def finding_add(topic: str, statement: str, source_kind: str, source_ref: str, confidence: str, value: str | None = None, method: str | None = None) -> dict:
     """Logs a finding. topic: stable key such as 'signal.Drive.MotorSpeed.factor'; the same topic with another value shows up as a conflict.
+    For the DBC use message.<ID or name>.name, .layout, .cycle_ms, .crc or .comment, and signal.<message>.<signal>.layout. method: how it was checked.
 
     source_kind: file, can_log, measurement, web, dbc, inference or person. source_ref: file and position, link, session. confidence: high, medium or low.
     """
-    return call("POST", "/findings", {"topic": topic, "statement": statement, "value": value, "confidence": confidence,
+    return call("POST", "/findings", {"topic": topic, "statement": statement, "value": value, "confidence": confidence, "method": method,
                                       "source": {"kind": source_kind, "ref": source_ref}})
+
+
+@mcp.tool()
+def dbc_evidence(rev: int) -> dict:
+    """For every message and signal of a DBC revision: verified, source, candidate or conflict, with the findings behind it."""
+    return call("GET", f"/dbc/{rev}/evidence")
 
 
 @mcp.tool()

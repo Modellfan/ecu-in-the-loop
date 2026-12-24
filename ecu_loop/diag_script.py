@@ -46,12 +46,11 @@ def finish(diag):
 '''
 
 
-IDENTIFY = '''"""Who is it? Listens first, then reads variant, fault memory, identification and coding. Writes nothing."""
+IDENTIFY = '''"""Who is it? Reads variant, identification and coding. Writes nothing."""
 DURATION = 0  # everything happens in start()
 
 
 def start(diag):
-    diag.listen(10)
     if diag.identify():  # one unanswered request ends the attempt
         diag.read_group("Identification")
         diag.read_group("Coding")
@@ -105,12 +104,10 @@ class Diag:
         self._run.publish("listen", self._run.tools.listen(seconds, self._run.wait))
 
     def identify(self):
-        """Reads the identifiers the variants differ in and the fault memory, selects the variant if exactly one fits. False without an answer."""
+        """Reads the identifiers the variants differ in, selects the variant if exactly one fits. False without an answer."""
         self._run.activity("Identifying the ECU")
-        found, faults = self._run.tools.identify()
+        found = self._run.tools.identify()
         self._run.publish("identify", found)
-        if faults:
-            self._run.faults_read(faults)
         return found["reachable"]
 
     def read_group(self, group):

@@ -56,8 +56,15 @@ Owner wish (link survives a restart), 2026-12. Only hashes of the last ten human
 
 ### DEC-016 – Main shows the bus as a picture and nothing else
 Owner, 2026-12: ECU on top, CAN bus, emulator and diagnostic manager below, scripts drawn. Live bus moved to Project, older entries to Runs. The guided first
-contact became the first prepared run (proposed).
+contact is gone.
 
 ### DEC-017 – DBC layout as a bit grid
 Owner wish, 2026-12. Bytes as rows and bits 7 to 0 as columns like the NI-XNET Database Editor and the SavvyCAN signal editor, because the DBC numbers bits that way.
 Editing stays in the text view for now.
+
+### DEC-018 – No wizard and no list of prepared runs
+Owner, 2026-12: a run is only emulation, scenario and diagnostic script. The first one sends nothing and reads the identification. It replaces the prepared runs
+that were added shortly before.
+
+### DEC-019 – Two kinds of ticks in the DBC view
+Owner wants ticks on verified messages. A filled tick needs a measurement on the ECU or a review, an outlined tick means a manufacturer file states it (proposed).

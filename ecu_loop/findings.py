@@ -28,7 +28,7 @@ class Findings:
     @staticmethod
     def _check(entry):
         """A finding without a traceable source is rejected."""
-        out = {k: entry.get(k) for k in ("topic", "statement", "value", "source", "confidence", "session")}
+        out = {k: entry.get(k) for k in ("topic", "statement", "value", "source", "method", "confidence", "session", "dbc_rev")}
         source = out["source"] or {}
         if not (out["topic"] or "").strip() or not (out["statement"] or "").strip():
             raise ValueError("A finding needs a topic and a statement")
@@ -56,7 +56,7 @@ class Findings:
             self._append(line)
         return next(f for f in self.list() if f["id"] == line["id"])
 
-    def review(self, author, finding, status, reason):
+    def review(self, author, finding, status, reason, dbc_rev=None):
         if status not in STATUS:
             raise ValueError(f"Status must be one of {', '.join(STATUS)}")
         if not reason.strip():
@@ -64,7 +64,7 @@ class Findings:
         with self._lock:
             if finding not in {f["id"] for f in self.list()}:
                 raise KeyError(f"finding {finding}")
-            self._append({"kind": "review", "finding": finding, "t": time.time(), "author": author, "status": status, "reason": reason.strip()})
+            self._append({"kind": "review", "finding": finding, "t": time.time(), "author": author, "status": status, "reason": reason.strip(), "dbc_rev": dbc_rev})
         return next(f for f in self.list() if f["id"] == finding)
 
     def list(self):
@@ -74,7 +74,7 @@ class Findings:
         for r in (x for x in lines if x["kind"] == "review"):
             if target := by_id.get(r["finding"]):
                 target["status"] = r["status"]
-                target["reviews"].append({k: r[k] for k in ("t", "author", "status", "reason")})
+                target["reviews"].append({k: r.get(k) for k in ("t", "author", "status", "reason", "dbc_rev")})
         for f in found:
             f.pop("kind", None)
             f["conflicts_with"] = [o["id"] for o in found if o is not f and o["topic"] == f["topic"] and "refuted" not in (o["status"], f["status"])
