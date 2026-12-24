@@ -86,13 +86,22 @@ function accessNote(need, what) {
   const s = state(); if (s.mode === need || s.mode === "full") return null;
   return h("section", { class: "card note" }, h("div", { class: "row" }, h("span", { style: "flex:1" }, h("b", {}, ACCESS[s.mode][0] + ". "), what), h("button", { onclick: () => changeAccess(need) }, need === "read" ? "Allow reading" : "Allow full access")));
 }
+// Access as a symbol in the header, with the explanation of each level behind it
+function chooseAccess() {
+  const s = state(), d = $("dialog"), locked = s.loop?.state === "running" || Boolean(busy);
+  d.replaceChildren(h("div", {}, h("h2", {}, "What may the app send?"), Object.entries(ACCESS).map(([m, [label, text]]) => h("div", { class: "item level" }, symbol(m), h("div", {}, h("b", {}, label), h("div", { class: "small muted" }, text)),
+      m === s.mode ? badge("active", "ok") : h("button", { disabled: locked, "aria-label": `Choose ${label}`, onclick: () => { d.close(); changeAccess(m); } }, "Choose"))),
+    locked && h("p", { class: "small" }, "Stop the run first."), h("div", { class: "row end" }, h("button", { onclick: () => d.close() }, "Close"))));
+  d.showModal();
+}
+const symbol = (name) => h("span", { class: `level-icon ${name}` }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: ICON[name] })));
 const accessSwitch = () => { const s = state(); return h("div", { class: "row choice access", role: "group", "aria-label": "Access" }, Object.entries(ACCESS).map(([m, [label, text]]) => h("button", { class: `tipped${m === s.mode ? " active" : ""}`, "data-tip": text, "aria-description": text, "aria-pressed": String(m === s.mode), disabled: Boolean(busy) || s.loop?.state === "running", onclick: () => m !== s.mode && changeAccess(m) }, label))); };
 const variantPick = () => { const s = state(); return pick("Variant", s.variants.map((x) => [x.id, x.name]), s.variant, async (v) => { await api("POST", "/variant/" + v); await reload(); }); };
 const configure = async (change) => { live.state = await api("PATCH", "/project", change); };
 
 // Main: the ECU in its loop, the result --------------------------
 let show = {};
-const ICON = { simulated: "M3 5h18v11H3zM9 20h6M12 16v4M7 11h2l1.500-3 3 5 1.500-2h2", plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4", ecu: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", car: "M3 16v-3l2-5a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 4a2 2 0 0 1 1 2v2h-2M9 16h6M5 12h14M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4M17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4", scope: "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0", mic: "M12 4a3 3 0 0 1 3 3v4a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3M6 11a6 6 0 0 0 12 0M12 17v3M9 20h6", agent: "M12 4v3M6 8h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1M9.500 12v1.500M14.500 12v1.500M3 12v3M21 12v3" };
+const ICON = { logger: "M4 5h16v14H4zM7.500 9h9M7.500 12h9M7.500 15h5", listen: "M7 9a5 5 0 0 1 10 0c0 3-3 3.500-3 6.500a3 3 0 0 1-5.500 1.500M9.500 9a2.500 2.500 0 0 1 5 0c0 1.500-1.500 2-2 3", read: "M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 9a3 3 0 1 0 .01 0", full: "M21 3L10 14M21 3l-7 18-4-7-7-4z", simulated: "M3 5h18v11H3zM9 20h6M12 16v4M7 11h2l1.500-3 3 5 1.500-2h2", plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4", ecu: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", car: "M3 16v-3l2-5a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 4a2 2 0 0 1 1 2v2h-2M9 16h6M5 12h14M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4M17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4", scope: "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0", mic: "M12 4a3 3 0 0 1 3 3v4a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3M6 11a6 6 0 0 0 12 0M12 17v3M9 20h6", agent: "M12 4v3M6 8h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1M9.500 12v1.500M14.500 12v1.500M3 12v3M21 12v3" };
 const icon = (n) => h("span", { class: "tile-icon", "aria-hidden": "true" }, h("svg", { viewBox: "0 0 24 24" }, h("path", { d: ICON[n] })));
 const lane = (label, body, value) => h("div", { class: "lane" }, h("span", { class: "lane-name", title: label }, label), h("svg", { viewBox: "0 0 200 24", preserveAspectRatio: "none", "aria-hidden": "true" }, body), h("span", { class: "lane-value" }, value));
 const tick = (x, cls) => h("line", { x1: x, x2: x, y1: 5, y2: 19, class: cls || "tick" });
@@ -129,22 +138,43 @@ async function startRun() {
   if (!declared && !more) return step("run", run)();
   ask(declared ? "This run changes the ECU" : need === "full" ? "Allow sending to the ECU?" : "Allow reading?", h("div", {}, more && h("p", {}, need === "full" ? "The emulator will send messages to the ECU. Only on an isolated test bench, never on a vehicle." : "The app will ask the ECU with services that only read. Nothing is written."), declared && h("p", {}, `The diagnostic script "${c.diagnostic}" may send: ${declared}. Everything else that writes stays blocked.`)), "Allow and run", step("run", run), need === "full" || Boolean(declared));
 }
+// What matters on the live bus at a glance: does the ECU send, how does it feel, is something unknown there
+let loggerShape = null;
+const fromEcu = () => live.messages.filter((m) => (m.sender === "bus" || m.sender.startsWith("ecu")) && m.id !== parseInt(state().transport.response_id, 16));
+function watched() {
+  const d = signals?.messages.filter((m) => m.from_ecu) || [], find = (key) => { const m = d.find((x) => key.startsWith(x.name + ".")), s = m?.signals.find((x) => `${m.name}.${x.name}` === key); return s && { m, s }; };
+  return state().watch.length ? state().watch.map((w) => ({ ...find(w.signal), ...w })).filter((x) => x.s) : d.flatMap((m) => m.signals.filter((s) => !/_(BZ|CRC)$/.test(s.name)).map((s) => ({ m, s, label: s.name }))).slice(0, 6);
+}
+function updateLogger() {
+  const box = $("logger"); if (!box) return;
+  const list = fromEcu(), now = Date.now() / 1000, late = (m) => now - m.t > Math.max(2, 4 * (m.period_ms || 500) / 1000), total = live.messages.reduce((a, m) => a + m.count, 0), facts = watched().map((w) => { const m = list.find((x) => x.id === w.m.id && Boolean(x.ext) === Boolean(w.m.ext)); return m && applies(w.s, w.m, bytesOf(m)) && [w, m]; }).filter(Boolean), unknown = list.filter((m) => !defOf(m));
+  $("logger-state").textContent = total ? `${fmt(total)} frame${total === 1 ? "" : "s"}, ${live.messages.length} message${live.messages.length === 1 ? "" : "s"}` : "nothing on the bus yet";
+  const shape = JSON.stringify([signals?.rev, list.map(busKey), facts.map(([w]) => w.signal || w.s.name)]);
+  if (shape !== loggerShape) { loggerShape = shape;
+    box.replaceChildren(...[h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "The ECU reports")), facts.length ? facts.map(([w], i) => h("div", { class: "fact", title: `${w.m.name}.${w.s.name}${w.s.comment ? ": " + w.s.comment : ""}` }, h("span", {}, w.label), h("span", { class: "badge", "data-fact": i }))) : h("p", { class: "small muted", style: "margin:6px 0 0" }, list.length ? "None of its messages carries a signal known to the DBC." : "Nothing yet. An ECU that sends on its own appears here as soon as it is switched on.")),
+      list.length > 0 && h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "Messages of the ECU")), list.map((m) => h("div", { class: "fact" }, h("span", {}, h("i", { class: "pulse", "data-pulse": busKey(m) }), mono(hex(m.id, m.ext)), ` ${defOf(m)?.name || "not in the DBC"}`), h("span", { class: "small muted", "data-rate": busKey(m) })))),
+      unknown.length > 0 && h("p", { class: "small" }, badge(`${unknown.length} unknown`, "warn"), " not described in the DBC yet")].filter(Boolean)); }
+  const put = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
+  facts.forEach(([w, m], i) => { const el = box.querySelector(`[data-fact="${i}"]`), raw = rawOf(w.s, bytesOf(m)); put(el, w.values?.[raw] ?? plainText(valueOf(w.s, bytesOf(m)))); el.className = `badge ${late(m) ? "" : w.bad?.includes(raw) ? "bad" : w.good?.includes(raw) ? "ok" : "info"}`; });
+  list.forEach((m) => { const k = CSS.escape(busKey(m)), gone = late(m); box.querySelector(`[data-pulse="${k}"]`)?.classList.toggle("on", !gone); put(box.querySelector(`[data-rate="${k}"]`), gone ? `silent for ${fmt(Math.round(now - m.t))} s` : m.period_ms ? `every ${fmt(Math.round(m.period_ms))} ms` : "once"); });
+}
 async function main() {
-  [ports, scripts, show] = await Promise.all([api("GET", "/ports"), api("GET", "/scripts"), api("GET", "/preview")]);
+  [ports, scripts, show, signals] = await Promise.all([api("GET", "/ports"), api("GET", "/scripts"), api("GET", "/preview"), api("GET", "/dbc")]); loggerShape = null;
   const s = state(), running = s.loop?.state === "running", set = s.setup;
   const edit = (kind) => h("button", { class: "link", onclick: () => { scriptKind = kind; script = set[kind]; goto("project", "Scripts"); } }, "Edit");
   const choose = (label, kind, none, art) => h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, label), edit(kind)), pick(label, [...(none ? [["", none]] : []), ...scripts[kind].map((x) => [x.name, x.name])], set[kind], async (v) => { await configure({ [kind]: v || null }); render(); }, { disabled: running }), art);
   drawnRunning = running; setTimeout(updateMain);
   const end = Math.min(show.scenario?.duration_s ?? 20, show.diagnostic?.duration_s || 20) || 20;
   return [
-    h("section", { class: "stage", id: "stage", "aria-label": "The ECU on the CAN bus between vehicle emulator and diagnostic manager" },
-      h("div", { class: "tile ecu" }, h("div", { class: "tile-head" }, icon("ecu"), h("div", {}, h("b", {}, "ECU"), h("div", { class: "small muted" }, s.simulated ? "Virtual ECU" : s.adapter)), h("span", { class: "small muted", id: "flow-received" })), accessSwitch()),
-      h("div", { class: "stub top" }), h("div", { class: "can" }, h("span", {}, "CAN"), h("div", { class: "cable" }), h("span", {}, `${(s.transport.bitrate || 500000) / 1000} kbit/s`), h("i", { class: "frames down" }), h("i", { class: "frames up" })), h("div", { class: "stub left" }), h("div", { class: "stub right" }),
+    h("section", { class: "stage", id: "stage", "aria-label": "The ECU on the CAN bus with vehicle emulator, diagnostic manager and CAN logger" },
+      h("div", { class: "tile ecu" }, h("div", { class: "tile-head" }, icon("ecu"), h("div", {}, h("b", {}, "ECU"), h("div", { class: "small muted" }, s.simulated ? "Virtual ECU" : s.adapter)), h("span", { class: "small muted", id: "flow-received" }))),
+      h("div", { class: "stub top" }), h("div", { class: "can" }, h("span", {}, "CAN"), h("div", { class: "cable" }), h("span", {}, `${(s.transport.bitrate || 500000) / 1000} kbit/s`), h("i", { class: "frames down" }), h("i", { class: "frames up" })), h("div", { class: "stub left" }), h("div", { class: "stub right" }), h("div", { class: "stub log" }),
       h("div", { class: "tile emu" }, h("div", { class: "tile-head" }, icon("car"), h("div", {}, h("b", {}, "Vehicle emulator"), h("div", { class: "small muted", id: "flow-sent" }))),
         choose("Scenario", "scenario", "none", scenarioArt(show.scenario, show.diagnostic?.duration_s != null)), h("div", { class: "plus", "aria-hidden": "true" }, "on top of"), choose("Emulation script", "emulation", null, emulationArt(show.emulation)), h("div", { class: "part dbc-line" }, h("span", {}, "DBC"), h("b", {}, `revision ${s.dbc_rev}`), h("span", { class: "muted" }, `${show.messages} messages`), go("Open", "project", "DBC"))),
       h("div", { class: "tile diag" }, h("div", { class: "tile-head" }, icon("scope"), h("div", {}, h("b", {}, "Diagnostic manager"), h("div", { class: "small muted", id: "flow-faults" }))),
         choose("Diagnostic script", "diagnostic", "none", diagnosticArt(show.diagnostic, end)), h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "ECU definitions")), variantPick(), h("p", { class: "small muted", style: "margin:6px 0 0" }, `${defs.dids.length} identifiers, ${defs.dtcs.length} trouble codes known`))),
-      h("div", { class: "agent-wire" }), h("div", { class: "agent-wire" }), instrumentsTile(), h("div", { class: "agent-wire mid" }), h("div", { class: "tile agent", id: "node-agent" }, h("div", { class: "tile-head" }, icon("agent"), h("div", {}, h("b", {}, "AI agent"), h("div", { class: "small muted" }, `adapts DBC r${s.dbc_rev}, scripts and findings, reads the instruments`))))),
+      h("div", { class: "tile logger" }, h("div", { class: "tile-head" }, icon("logger"), h("div", {}, h("b", {}, "CAN logger"), h("div", { class: "small muted", id: "logger-state" })), go("Live bus", "project", "Live bus")), h("div", { id: "logger" })),
+      h("div", { class: "agent-wire" }), h("div", { class: "agent-wire" }), h("div", { class: "agent-wire third" }), instrumentsTile(), h("div", { class: "agent-wire mid" }), h("div", { class: "tile agent", id: "node-agent" }, h("div", { class: "tile-head" }, icon("agent"), h("div", {}, h("b", {}, "AI agent"), h("div", { class: "small muted" }, `adapts DBC r${s.dbc_rev}, scripts and findings, reads the instruments`))))),
     h("div", { id: "report" }), h("div", { id: "charts" })];
 }
 let lastRun = "", drawnRunning = false;
@@ -200,6 +230,7 @@ function updateMain(force) {
   const ids = (x) => new Set(live.messages.filter((m) => m.sender.startsWith(x)).map((m) => m.id)), received = new Set(live.messages.filter((m) => m.sender === "bus" || m.sender.startsWith("ecu")).map((m) => m.id)).size, faults = r?.faults?.now, sends = on && r.script !== "silent" && !r.activity;
   $("stage").classList.toggle("sending", sends); $("stage").classList.toggle("asking", on && Boolean(r.diagnostic)); $("node-agent").classList.toggle("on", on && r.actor.startsWith("agent"));
   $("flow-sent").textContent = sends ? `${ids("emulator").size - r.muted.length} messages running${r.muted.length ? `, off: ${r.muted.join(", ")}` : ""}` : on ? "sends nothing" : "ready";
+  updateLogger();
   $("flow-received").textContent = `${received} message${received === 1 ? "" : "s"} received`;
   $("flow-faults").replaceChildren(...(faults ? [badge(`${faults.filter((d) => d.active).length} active faults`, faults.some((d) => d.active) ? "bad" : "ok"), ` ${faults.length} stored`] : ["ready"]));
   const x = on && !r.activity && r.duration_s ? r.t / r.duration_s * 200 : 0; document.querySelectorAll(".playhead").forEach((l) => { l.setAttribute("x1", x); l.setAttribute("x2", x); l.classList.toggle("on", x > 0); });
@@ -334,7 +365,7 @@ async function control() {
   const base0 = localStorage["base." + state().project]; base = base0 || null;
   signals = await api("GET", "/signals" + (rev ? `?rev=${rev}` : "")); controls = [];
   const search = h("input", { type: "search", placeholder: "Find a signal or message", "aria-label": "Find a signal or message", value: filter, onchange: () => { filter = search.value.trim(); picked = null; render(); } });
-  const all = signals.messages.map((m) => [m, plain(m)]).filter(([, l]) => l.length), shown = all.map(([m, l]) => [m, m.name.toLowerCase().includes(q) ? l : l.filter((s) => s.name.toLowerCase().includes(q))]).filter(([, l]) => l.length);
+  const all = signals.messages.filter((m) => !m.from_ecu).map((m) => [m, plain(m)]).filter(([, l]) => l.length), shown = all.map(([m, l]) => [m, m.name.toLowerCase().includes(q) ? l : l.filter((s) => s.name.toLowerCase().includes(q))]).filter(([, l]) => l.length);
   const pinned = pins().map((key) => { const [m] = all.find(([m]) => key.startsWith(m.name + ".")) || [], s = m?.signals.find((x) => `${m.name}.${x.name}` === key); return s && [m, s]; }).filter(Boolean);
   const own = (await api("GET", "/scripts")).emulation, chosenRun = [base, state().setup.emulation, "manual"].find((n) => own.some((x) => x.name === n));
   const source = h("select", { "aria-label": "Basis for the other signals", id: "ctrl-base", onchange: () => { base = source.value; localStorage["base." + state().project] = base; } }, own.map((x) => h("option", { selected: x.name === chosenRun }, x.name)));
@@ -414,7 +445,27 @@ function noteObservation() {
 }
 
 // Runs: what was done, with setup, result and log ----------------------------
-const busTable = () => table(["ID", "Sender", "Data", "Cycle", "Count", "Origin"], live.messages.map((m) => h("tr", {}, cell(mono(hex(m.id, m.ext))), cell(badge(m.sender, m.sender === "emulator" ? "info" : m.sender === "diagnostics" ? "warn" : "")), cell(mono(m.data)), num(m.period_ms ? fmt(Math.round(m.period_ms)) + " ms" : "–"), num(fmt(m.count)), cell(h("small", { class: "muted" }, m.origin)))));
+// Live bus: one row per message, opened it shows the signals. Built once and then only filled, so that a click never hits a row that was just replaced
+const busOpen = new Set(); let busShape = null;
+const busKey = (m) => `${m.sender}/${m.ext ? "x" : ""}${m.id}`;
+const defOf = (m) => signals?.messages.find((d) => d.id === (m.id ?? m.can_id) && Boolean(d.ext) === Boolean(m.ext));
+const applies = (s, d, data) => { if (!s.mux) return true; const by = d.signals.find((x) => x.name === s.mux[0]); return !by || s.mux[1].includes(rawOf(by, data)); };
+const plainText = (t) => t.replace(/_+/g, " ");
+const signalsTable = (d, data) => h("div", { class: "decoded" }, table(["Signal", "Value", "Meaning"], d.signals.map((s) => h("tr", { "data-signal": s.name, hidden: !applies(s, d, data) }, cell(s.name), cell(h("b", {}, plainText(valueOf(s, data)))), cell(h("small", { class: "muted" }, s.comment || (/_CRC$/.test(s.name) ? "Checksum" : /_BZ$/.test(s.name) ? "Rolling counter" : "")))))));
+function updateBus() {
+  const box = $("bus"), list = live.messages; if (!box || !signals) return;
+  const shape = JSON.stringify([signals.rev, list.map((m) => [busKey(m), busOpen.has(busKey(m))])]);
+  if (shape !== busShape) { busShape = shape;
+    const toggle = (k) => () => { busOpen.has(k) ? busOpen.delete(k) : busOpen.add(k); updateBus(); [...box.querySelectorAll("[data-toggle]")].find((b) => b.dataset.toggle === k)?.focus(); };
+    box.replaceChildren(list.length ? table(["Message", "Sender", "Data", "Cycle", "Count", "Origin"], list.flatMap((m) => { const k = busKey(m), d = defOf(m), open = d && busOpen.has(k);
+      return [h("tr", { "data-row": k }, cell(d ? h("button", { class: "link fold", "data-toggle": k, "aria-expanded": String(Boolean(open)), onclick: toggle(k) }, h("span", { "aria-hidden": "true" }, open ? "▾ " : "▸ "), mono(hex(m.id, m.ext)), ` ${d.name}`) : [mono(hex(m.id, m.ext)), " ", h("small", { class: "muted" }, m.sender === "diagnostics" || m.id === parseInt(state().transport.response_id, 16) ? "diagnosis" : "not in the DBC")]),
+        cell(badge(m.sender, m.sender === "emulator" ? "info" : m.sender === "diagnostics" ? "warn" : "")), cell(h("span", { class: "mono", "data-f": "data" })), h("td", { class: "num", "data-f": "cycle" }), h("td", { class: "num", "data-f": "count" }), cell(h("small", { class: "muted", "data-f": "origin" }))),
+        open && h("tr", { "data-open": k }, h("td", { colspan: 6 }, signalsTable(d, bytesOf(m))))].filter(Boolean); })) : h("p", { class: "muted" }, "None yet. Start a run or connect an ECU that sends on its own.")); }
+  const put = (el, t) => { if (el && el.textContent !== t) el.textContent = t; }, rows = Object.fromEntries([...box.querySelectorAll("[data-row]")].map((r) => [r.dataset.row, r])), opened = Object.fromEntries([...box.querySelectorAll("[data-open]")].map((r) => [r.dataset.open, r]));
+  for (const m of list) { const k = busKey(m), f = (n) => rows[k]?.querySelector(`[data-f=${n}]`);
+    put(f("data"), m.data); put(f("cycle"), m.period_ms ? fmt(Math.round(m.period_ms)) + " ms" : "–"); put(f("count"), fmt(m.count)); put(f("origin"), m.origin || "");
+    if (opened[k]) { const d = defOf(m), data = bytesOf(m); opened[k].querySelectorAll("[data-signal]").forEach((r) => { const s = d.signals.find((x) => x.name === r.dataset.signal); r.hidden = !applies(s, d, data); put(r.querySelector("b"), plainText(valueOf(s, data))); }); } }
+}
 function reportView(r) {
   const list = (title, l, kind) => l.length > 0 && h("p", {}, badge(title, kind), " ", l.map((d) => `${d.sae || d.code} ${d.text || ""} (${d.active ? "active" : "stored only"})`).join(", "));
   return [h("p", {}, badge(...(r.held ? ["on hold", "warn"] : STATES[r.state])), ` ${[r.scenario, r.script === "silent" ? "nothing sent" : r.script].filter(Boolean).join(" on ")}, DBC r${r.dbc_rev}, started by ${who(r.actor)} `, r.simulated && evidence("simulated")), r.error && h("p", {}, badge("error", "bad"), " ", r.error), !r.error && r.diagnostic_error && h("p", {}, badge("error", "bad"), " ", r.diagnostic_error),
@@ -445,9 +496,11 @@ const readingView = (r) => card(`${r.group}, read at ${clock(r.t).slice(0, 8)}`,
 async function runDetail(s) {
   const q = new URLSearchParams({ limit: 200, offset: logOffset }); if (logTable === "frames" && logSender) q.set("sender", logSender);
   const [sound, rows, series] = await Promise.all([api("GET", `/sessions/${s.id}/sound`), api("GET", `/sessions/${s.id}/${logTable}?${q}`), api("GET", `/sessions/${s.id}/series`)]);
+  if (logTable === "frames") signals = await api("GET", "/dbc");
+  const opened = (r, d) => { const box = h("details", { class: "frame" }, h("summary", {}, mono(r.data))); box.addEventListener("toggle", () => { if (box.open && box.childElementCount === 1) box.append(signalsTable(d, bytesOf(r))); }); return box; };
   const views = {
     uds: () => table(["Time", "Who", "Request", "Response", "Duration", "Result"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(who(r.actor)), cell(mono(r.request)), cell(mono(r.response || "–")), num(fmt(r.ms) + " ms"), cell(r.result.fields?.map((f) => `${f.name}: ${f.label ?? fmt(f.value)} ${f.unit}`).join(", ") || r.result.dtcs?.map((d) => d.sae || d.code).join(", ") || r.result.text || r.result.result)))),
-    frames: () => table(["Time", "Sender", "ID", "Data", "Origin"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(r.sender), cell(mono(hex(r.can_id, r.ext))), cell(mono(r.data)), cell(h("small", { class: "muted" }, r.origin))))),
+    frames: () => table(["Time", "Sender", "Message", "Data", "Origin"], rows.map((r) => { const d = defOf({ can_id: r.can_id, ext: r.ext }); return h("tr", {}, cell(clock(r.t)), cell(r.sender), cell(mono(hex(r.can_id, r.ext)), d && ` ${d.name}`), cell(d ? opened(r, d) : mono(r.data)), cell(h("small", { class: "muted" }, r.origin))); })),
     events: () => table(["Time", "Who", "Event", "Details"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(who(r.actor)), cell(r.kind), cell(h("details", {}, h("summary", {}, "Show"), h("pre", { class: "diff" }, Object.entries(r.detail).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n"))))))) };
   const download = guard(async () => { const url = URL.createObjectURL(await api("GET", `/sessions/${s.id}/${logTable}/csv`)); h("a", { href: url, download: `${s.id}_${logTable}.csv` }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
   const st = s.start, again = guard(async () => { await configure({ emulation: st.script, scenario: st.scenario ?? null, diagnostic: st.diagnostic ?? null, ...(plan.some((x) => x.id === s.meta.step) && { step: s.meta.step }) }); runNote = s.meta.note; toast(st.dbc_rev === state().dbc_rev ? "Setup loaded" : `Setup loaded. The run used DBC r${st.dbc_rev}, current is r${state().dbc_rev}.`); goto("main"); });
@@ -489,7 +542,9 @@ async function scriptPage() {
   return [card(null, h("div", { class: "row choice" }, Object.entries(KIND).map(([k, [label]]) => h("button", { class: k === scriptKind && "active", "aria-pressed": String(k === scriptKind), onclick: () => { scriptKind = k; script = null; render(); } }, label))), h("p", { class: "muted" }, KIND[scriptKind][1]),
     list.length ? [h("div", { class: "row", style: "margin-bottom:8px" }, pick("Script", list.map((x) => [x.name, x.name]), script, (v) => { script = v; render(); }), h("button", { class: "primary", disabled: now?.builtin, onclick: guard(async () => { await api("PUT", path(script), { source: source.value }); toast("Saved, the old version is kept"); }) }, "Save"), h("button", { onclick: copy }, "Save as copy"), h("button", { disabled: state().setup[scriptKind] === script, onclick: guard(async () => { await configure({ [scriptKind]: script }); toast(`The next run uses ${script}`); render(); }) }, "Use in next run")), now?.builtin && h("p", { class: "small muted" }, "Generated from the DBC, cannot be edited.") , source] : h("p", { class: "muted" }, "No script of this kind yet."))];
 }
-const busPage = async () => [card("Messages on the bus", live.messages.length ? h("div", { id: "bus" }, busTable()) : h("div", { id: "bus" }, h("p", { class: "muted" }, "None yet. Start a run or connect an ECU that sends on its own.")))];
+const busPage = async () => { busShape = null; signals = await api("GET", "/dbc"); setTimeout(updateBus);
+  return [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, "Messages on the bus"), h("button", { onclick: () => { const l = live.messages.filter(defOf), all = l.every((m) => busOpen.has(busKey(m))); l.forEach((m) => all ? busOpen.delete(busKey(m)) : busOpen.add(busKey(m))); updateBus(); } }, "Open or close all")),
+    h("p", { class: "small muted" }, `Open a message to see its signals, read with DBC revision ${signals.rev}.`), h("div", { id: "bus" }))]; };
 // DBC: bytes as rows, bits 7 to 0 as columns, every signal as a coloured block with its name ----------
 let dbcView = "Layout", dbcMsg = null, dbcSig = null, dbcFind = "", bitSeen = {}, dbcNow = null;
 const TINT = [["#dceafa", "#2b6cb0"], ["#fde6d5", "#b4530a"], ["#dcf2e3", "#1f7a42"], ["#ebe2fa", "#6b42b8"], ["#fbe3ec", "#ad2f63"], ["#d8f1f1", "#13716f"], ["#f8efc9", "#8a6400"], ["#e6e9d8", "#5b6b21"]];
@@ -497,7 +552,8 @@ const TINT = [["#dceafa", "#2b6cb0"], ["#fde6d5", "#b4530a"], ["#dcf2e3", "#1f7a
 function bitsOf(s) { if (s.order === "little_endian") return Array.from({ length: s.length }, (_, i) => s.start + i); const out = []; let p = s.start; for (let i = 0; i < s.length; i++) { out.unshift(p); p = p % 8 ? p - 1 : p + 15; } return out; }
 const bytesOf = (m) => m ? m.data.replace(/\s/g, "").match(/../g)?.map((x) => parseInt(x, 16)) || [] : null;
 const liveOf = (id, ext) => live.messages.filter((m) => m.id === id && Boolean(m.ext) === Boolean(ext)).at(-1);
-function valueOf(s, data) { if (!data) return null; let v = 0n; const bits = bitsOf(s); bits.forEach((p, i) => { if ((data[p >> 3] ?? 0) >> (p & 7) & 1) v |= 1n << BigInt(i); }); if (s.signed && v >> BigInt(bits.length - 1) & 1n) v -= 1n << BigInt(bits.length); const n = Number(v); return s.choices[n] ? `${s.choices[n]} (${n})` : `${fmt(n * s.factor + s.offset)} ${unit(s.unit)}`; }
+function rawOf(s, data) { let v = 0n; const bits = bitsOf(s); bits.forEach((p, i) => { if ((data[p >> 3] ?? 0) >> (p & 7) & 1) v |= 1n << BigInt(i); }); if (s.signed && v >> BigInt(bits.length - 1) & 1n) v -= 1n << BigInt(bits.length); return Number(v); }
+function valueOf(s, data) { if (!data) return null; const n = rawOf(s, data); return s.choices[n] ? `${s.choices[n]} (${n})` : `${fmt(n * s.factor + s.offset)} ${unit(s.unit)}`; }
 // Remembers which bits ever changed: that is where an unknown message carries information
 function watchBits() {
   for (const m of live.messages) { const k = `${m.ext ? "x" : ""}${m.id}`, d = bytesOf(m), w = bitSeen[k] ??= { last: d, moved: d.map(() => 0) }; d.forEach((x, i) => { w.moved[i] |= x ^ (w.last[i] ?? x); }); w.last = d; }
@@ -746,7 +802,8 @@ function header(force) {
   updateRun();
   const shown = JSON.stringify([s.simulated, s.adapter, s.mode, s.adapter_error, s.agent_allowed]);
   if (force || shown !== shownBadges) { shownBadges = shown;  // not on every live update, or a click could hit a button that was just replaced
-    $("badges").replaceChildren(h("button", { class: `connection ${s.simulated ? "info" : "bad"}`, title: `${s.simulated ? "Simulated session" : "Real hardware"}: ${s.adapter}. Click to change the connection`, "aria-label": `Connection: ${s.simulated ? "simulation" : "real hardware"}`, onclick: guard(chooseConnection) }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: s.simulated ? ICON.simulated : ICON.plug })), h("span", {}, s.simulated ? "Simulation" : "Hardware")), h("span", { class: "badge opt" }, ACCESS[s.mode][0]));
+    $("badges").replaceChildren(h("button", { class: `connection ${s.simulated ? "info" : "bad"}`, title: `${s.simulated ? "Simulated session" : "Real hardware"}: ${s.adapter}. Click to change the connection`, "aria-label": `Connection: ${s.simulated ? "simulation" : "real hardware"}`, onclick: guard(chooseConnection) }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: s.simulated ? ICON.simulated : ICON.plug }))),
+      h("button", { class: `connection access-${s.mode}`, title: `${ACCESS[s.mode][0]}: ${ACCESS[s.mode][1]} Click to change`, "aria-label": `Access: ${ACCESS[s.mode][0]}`, onclick: chooseAccess }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: ICON[s.mode] }))));
     if (s.adapter_error) $("badges").append(badge(s.adapter_error, "bad"));
     $("badges").append(agentButton(s)); }
   const open = s.approvals.filter((a) => a.state === "pending"), key = JSON.stringify(open);
@@ -764,7 +821,7 @@ function connectLive() {
     if (view === "control") updateControls();
     watchBits();
     if (view === "main") updateMain();
-    if (view === "project" && $("bus")) $("bus").replaceChildren(busTable());
+    if (view === "project" && $("bus")) updateBus();
   };
   ws.onclose = () => { $("subtitle").textContent = "No connection to the local service, retrying …"; setTimeout(connectLive, 2000); };
   let first = true; ws.addEventListener("message", () => { if (first && offline) reload().catch((e) => toast(e.message)); first = offline = false; }); ws.addEventListener("close", () => { offline = true; });

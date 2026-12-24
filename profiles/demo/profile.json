@@ -1,5 +1,6 @@
 {
  "id": "demo",
+ "node": "Demo",
  "name": "Demo sound module (fictional)",
  "transport": {
   "request_id": "0x700",

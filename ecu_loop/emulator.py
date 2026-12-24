@@ -240,8 +240,8 @@ def preview(kind, script, db, points=160):
     return out
 
 
-def manual_script(db):
-    """Keeps every message of the DBC alive with idle values until stopped. Only the manual controls change them.
+def manual_script(db, ecu=None):
+    """Keeps every message of the DBC alive with idle values until stopped, except those the ECU itself sends. Only the manual controls change them.
 
     Checksums are filled in for the messages the profile has a table for.
     """
@@ -254,8 +254,8 @@ def manual_script(db):
             net.send(m.name, **values, **{name: net.counter(f"{m.name}.{name}", size) for name, size in counters.items()})
         function.__name__ = m.name
         return function
-    source = "# Generated: every DBC message at its cycle time, idle values, manual controls on top"
-    return types.SimpleNamespace(module=types.ModuleType("manual"), source=source, tasks=[task(m) for m in db.messages],
+    source = "# Generated: every DBC message for the ECU at its cycle time, idle values, manual controls on top"
+    return types.SimpleNamespace(module=types.ModuleType("manual"), source=source, tasks=[task(m) for m in db.messages if ecu not in m.senders],
                                  name="manual", duration=math.inf, sha256=hashlib.sha256(source.encode()).hexdigest())
 
 

@@ -25,7 +25,9 @@ def raw_range(s):
 
 
 class DbcStore:
-    def __init__(self, folder):
+    def __init__(self, folder, node=None):
+        """`node`: name of the ECU among the senders. Its own messages are only shown, never sent by the generated script."""
+        self.node = node
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self._log = self.folder / "revisions.json"
@@ -78,7 +80,9 @@ class DbcStore:
         rev, db = self.load(rev)
         return {"rev": rev, "messages": [
             {"name": m.name, "id": m.frame_id, "ext": m.is_extended_frame, "length": m.length, "cycle_ms": m.cycle_time, "comment": m.comment,
+             "from_ecu": bool(self.node) and self.node in m.senders,
              "signals": [{"name": s.name, "start": s.start, "length": s.length, "order": s.byte_order, "signed": s.is_signed,
                           "factor": s.scale, "min": low(s), "max": high(s), "offset": s.offset, "unit": s.unit, "comment": s.comment,
+                          "mux": [s.multiplexer_signal, list(s.multiplexer_ids)] if s.multiplexer_ids else None,
                           "choices": {str(k): str(v) for k, v in (s.choices or {}).items()}} for s in m.signals]}
             for m in db.messages]}

@@ -275,3 +275,23 @@ def test_every_run_starts_clean(app):
     app.run.stop()
     assert not [f for f in app.store.rows(second["session"], "frames") if f["sender"] == "emulator"]
     assert app.store.rows(first, "frames")
+
+
+ECU_MESSAGE = """
+BO_ 513 Status: 2 Demo
+ SG_ Long M : 7|1@1+ (1,0) [0|1] "" Vehicle
+ SG_ Kind m0 : 0|3@1+ (1,0) [0|7] "" Vehicle
+
+"""
+
+
+def test_messages_of_the_ecu_are_shown_but_not_sent(app, client):
+    text = app.dbc.text(1)
+    app.dbc.commit(text.replace("BO_ 257 ", ECU_MESSAGE.lstrip() + "BO_ 257 ", 1), "human", "The ECU sends its status")
+    shown = {m["name"]: m for m in client.get("/api/dbc", headers=client.agent).json()["messages"]}
+    assert shown["Status"]["from_ecu"] and not shown["Motion"]["from_ecu"]
+    assert {s["name"]: s["mux"] for s in shown["Status"]["signals"]} == {"Long": None, "Kind": ["Long", [0]]}
+    app.start_loop("human", "manual", diagnostic=None)
+    assert wait_for(lambda: {"Drive", "Motion", "Mode"} <= app.run.emulator.net.messages)
+    assert "Status" not in app.run.emulator.net.messages
+    app.run.stop()

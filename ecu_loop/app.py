@@ -120,7 +120,7 @@ class App:
                 self.answers = {}
             self.profile, self.project = profile, project
             base = self.workspace / project
-            self.dbc = DbcStore(base / "dbc")
+            self.dbc = DbcStore(base / "dbc", profile.data.get("node"))
             if not self.dbc.history():
                 self.dbc.commit((profile.folder / "start.dbc").read_text(encoding="utf-8"), "system", "Starting point from the profile")
             self._scripts = base / "scripts"
@@ -315,7 +315,7 @@ class App:
     def _load(self, kind, name, db):
         path = self._script(kind, name)
         if not path.exists() and (kind, name) == ("emulation", "manual"):
-            return manual_script(db)
+            return manual_script(db, self.dbc.node)
         if (kind, name) == ("emulation", "silent"):
             return parse_script(SILENT, "silent.py")
         if not path.exists() and (kind, name) in BUILTIN:
@@ -462,7 +462,7 @@ class App:
     def state(self):
         p, t = self.profile, self.profile.data["transport"]
         return {"port": self.port, "picked": self.picked, "bench": self.bench, "profile": p.id, "profile_name": self.projects[self.project]["name"], "ecu_name": p.data["name"], "profiles": self.names, "fictional": self.fictional, "variant": p.variant,
-                "variants": p.data["variants"], "transport": t, "tips": p.data.get("tips", {}), "project": self.project, "projects": self.projects, "setup": self.setup, "folder": str(self.workspace / self.project), "profile_folder": str(p.folder), "adapter": self.bus.adapter.name,
+                "variants": p.data["variants"], "transport": t, "watch": self.profile.data.get("watch", []), "tips": p.data.get("tips", {}), "project": self.project, "projects": self.projects, "setup": self.setup, "folder": str(self.workspace / self.project), "profile_folder": str(p.folder), "adapter": self.bus.adapter.name,
                 "simulated": self.bus.adapter.simulated, "mode": self.bus.mode, "adapter_note": self.bus.adapter.note, "adapter_error": self.bus.adapter.error, "agent_allowed": self.agent_allowed, "session": self.session.id,
                 "dbc_rev": self.dbc.history()[-1]["rev"], "loop": self.run.report if self.run else None, "instruments": {"microphone": self.microphone.status},
                 "approvals": [a for a in self.diag.approvals.values()][-20:]}
