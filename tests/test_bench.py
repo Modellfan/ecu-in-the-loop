@@ -25,7 +25,7 @@ def test_listening_sends_nothing(app):
     app.connect("human", "demo", mode="listen")
     r = app.bench_check("human", 0.2)
     assert r["identify"] is None and r["dtcs"] is None and r["listen"]["hint"]
-    for call in (lambda: app.uds("human", b"\x22\xf1\x89"), lambda: app.start_loop("human", "speed_ramp"), lambda: app.bus.send("emulator", 1, b"")):
+    for call in (lambda: app.uds("human", b"\x22\xf1\x89"), lambda: app.start_loop("human", "vehicle"), lambda: app.bus.send("emulator", 1, b"")):
         with pytest.raises(PermissionError):
             call()
     time.sleep(0.1)
@@ -48,7 +48,7 @@ def test_read_connection_refuses_everything_else(app, request_hex):
     with pytest.raises(PermissionError):
         app.diag._exchange("human", bytes.fromhex(request_hex)) if request_hex != "2701" else app.uds("human", b"\x27\x01")
     with pytest.raises(PermissionError):
-        app.start_loop("human", "speed_ramp")
+        app.start_loop("human", "vehicle")
     assert sent(app) == [] and not app.diag.approvals
 
 
@@ -181,3 +181,16 @@ def test_variant_is_found_when_the_identifier_has_several_fields(app):
     did["fields"].append({"name": "Rest", "kind": "hex", "byte": 2, "status": "simulated"})
     found = app.bench_check("human", 0)["identify"]
     assert found["variant"] == "DEMO_001" and [f["name"] for f in found["answers"][0]["fields"]][-1] == "Rest"
+
+
+def test_port_that_cannot_be_opened_leaves_the_app_usable(app, monkeypatch):
+    real(app, monkeypatch, Real)
+    assert app.setup["port"] == "COM_TEST"
+
+    def busy(*a, **k):
+        raise OSError("Access is denied")
+    monkeypatch.setattr("ecu_loop.app.SlcanAdapter", busy)
+    with pytest.raises(ValueError, match="COM_TEST could not be opened"):
+        app.connect("human", "demo", port="COM_TEST")
+    assert app.state()["simulated"] and app.uds("human", b"\x22\xf1\x89")["result"] == "positive"
+    assert app.setup["port"] == "COM_TEST"  # still the interface of the project

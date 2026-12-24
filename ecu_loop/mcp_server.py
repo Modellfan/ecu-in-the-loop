@@ -9,7 +9,8 @@ from .app import ROOT
 
 mcp = MCPServer("ecu-in-the-loop", instructions=(
     "Tools for an ECU on the test bench. Writing services wait for approval by the human. "
-    "Loop: change the DBC or run script and say why, start run_loop, evaluate loop_report, use dbc_restore if it got worse."))
+    "A project holds the DBC, scripts and logs. A run combines an emulation script (cyclic messages), an optional scenario (changes over time) and a "
+    "diagnostic script (what is asked meanwhile). Loop: change one of them and say why, start run_loop, evaluate loop_report, use dbc_restore if it got worse."))
 
 
 def call(method, path, body=None, **params):
@@ -70,27 +71,33 @@ def dbc_restore(rev: int) -> dict:
 
 
 @mcp.tool()
-def run_scripts() -> list | dict:
-    """Run scripts of the vehicle network emulator with source."""
+def run_scripts() -> dict:
+    """All scripts of the project with source, by kind: emulation, scenario, diagnostic."""
     return call("GET", "/scripts")
 
 
 @mcp.tool()
-def run_script_save(name: str, source: str) -> dict:
-    """Saves a run script with @every(10), @every(100) and @every(1000) functions."""
-    return call("PUT", f"/scripts/{name}", {"source": source})
+def run_script_save(kind: str, name: str, source: str) -> dict:
+    """Saves a script. kind: emulation (net.send), scenario (net.set, net.sending) or diagnostic (diag.read, diag.faults). All use @every(ms) functions."""
+    return call("PUT", f"/scripts/{kind}/{name}", {"source": source})
 
 
 @mcp.tool()
-def run_loop(script: str, note: str, dbc_rev: int | None = None) -> dict:
-    """Starts a run: send vehicle messages, read back via UDS, compare the fault memory. script 'manual' keeps all DBC messages alive until loop_stop."""
-    return call("POST", "/loop", {"script": script, "note": note, "dbc_rev": dbc_rev})
+def run_loop(script: str, note: str, scenario: str | None = None, diagnostic: str = "standard", dbc_rev: int | None = None) -> dict:
+    """Starts a run: send vehicle messages, let the diagnostic script ask the ECU, compare the fault memory. script 'manual' keeps all DBC messages alive until loop_stop."""
+    return call("POST", "/loop", {"script": script, "scenario": scenario, "diagnostic": diagnostic, "note": note, "dbc_rev": dbc_rev})
 
 
 @mcp.tool()
 def loop_report() -> dict | None:
     """Result of the active or last run."""
     return call("GET", "/loop")
+
+
+@mcp.tool()
+def loop_hold(on: bool) -> dict:
+    """on=True freezes the scenario while messages keep running, on=False continues."""
+    return call("POST", "/loop/hold", {"approve": on})
 
 
 @mcp.tool()
@@ -129,7 +136,7 @@ def finding_review(finding_id: str, status: str, reason: str) -> dict:
 
 @mcp.tool()
 def sessions() -> list | dict:
-    """All recorded sessions."""
+    """All logs of the project: runs and work by hand."""
     return call("GET", "/sessions")
 
 

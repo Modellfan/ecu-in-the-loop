@@ -1,4 +1,4 @@
-"""Connects bus, diagnostics, emulator, DBC revisions and sessions. Knows neither HTTP nor the user interface."""
+"""Connects project, bus, diagnostics, emulator, DBC revisions and logs. Knows neither HTTP nor the user interface."""
 import json
 import re
 import shutil
@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from . import bench
+from .diag_script import STANDARD, writes
 from .bus import MODES, Bus, SlcanAdapter
 from .dbc_store import DbcStore
 from .diagnostics import Diagnostics
@@ -18,6 +19,8 @@ from .session import Session, SessionStore
 from .sim_ecu import SimAdapter
 
 ROOT = Path(__file__).resolve().parent.parent
+KINDS = ("emulation", "scenario", "diagnostic")  # what a run is made of
+START = {"emulation": "manual", "scenario": None, "diagnostic": "standard", "port": None}
 
 
 class App:
@@ -27,58 +30,123 @@ class App:
         data = {k: json.loads((f / "profile.json").read_text(encoding="utf-8")) for k, f in self.profiles.items()}
         self.names = {k: d["name"] for k, d in data.items()}
         self.fictional = [k for k, d in data.items() if d["transport"].get("status") == "simulated"]
-        self.lock = threading.RLock()
+        self.lock, self._logs = threading.RLock(), threading.Lock()
         self.bus = self.diag = self.run = self.session = None
         self.agent_allowed = False
         self._screens = 0
         self._bench = threading.Lock()
         self.port, self.bench = None, {}
+        self.answers = {}
         self._last = self.workspace / "last_profile.txt"
         last = self._last.read_text(encoding="utf-8").strip() if self._last.exists() else None
+        self.projects = {k: {"name": n, "profile": k} for k, n in self.names.items()}
+        for f in sorted(self.workspace.glob("*/project.json")):
+            p = json.loads(f.read_text(encoding="utf-8"))
+            if p["profile"] in self.profiles:
+                self.projects[f.parent.name] = p
         self.picked = False  # True once somebody has chosen a connection
-        self.connect("human", last if last in self.profiles else next(iter(self.profiles)))
+        self.connect("human", last if last in self.projects else next(iter(self.projects)), remember=False)
         self.picked = False
 
-    def connect(self, actor, profile_id, *, port=None, bitrate=None, mode=None):
-        """`mode` limits what may be sent (bus.MODES). A real bus only listens unless told otherwise."""
+    # Projects ---------------------------------------------------------------
+    @property
+    def setup(self):
+        """What the next run uses, and the interface the project was last used with."""
+        return START | {"emulation": self.profile.data.get("default_run") or START["emulation"]} | self.projects[self.project].get("setup", {})
+
+    def _save_project(self, project, **setup):
+        p = self.projects[project]
+        p["setup"] = p.get("setup", {}) | setup
+        path = self.workspace / project / "project.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def configure(self, actor, **setup):
+        for kind in KINDS:
+            if setup.get(kind):
+                self._load(kind, setup[kind], self.dbc.load()[1])
+        if "emulation" in setup and not setup["emulation"]:
+            raise ValueError("A run needs an emulation script")
+        self._save_project(self.project, **setup)
+
+    def create_project(self, actor, name, profile_id):
+        name = name.strip()
+        key = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40]
+        if not key:
+            raise ValueError("The project needs a name with letters or digits")
+        if profile_id not in self.profiles:
+            raise KeyError(profile_id)
+        if key in self.projects or (self.workspace / key).exists():
+            raise ValueError("A project with this name already exists")
+        self.projects[key] = {"name": name, "profile": profile_id}
+        self._save_project(key)
+        return key
+
+    def connect(self, actor, project, *, port=None, bitrate=None, mode=None, remember=True):
+        """`mode` limits what may be sent (bus.MODES). A real bus only listens unless told otherwise.
+
+        `remember`: this interface becomes the one of the project. Opening a project never touches its real bus by itself.
+        """
         mode = mode or ("listen" if port else "full")
         if mode not in MODES:
             raise ValueError(f"Access must be one of {', '.join(MODES)}")
         with self.lock:
-            if profile_id not in self.profiles:
-                raise KeyError(profile_id)
+            if project not in self.projects:
+                raise KeyError(project)
+            profile_id = self.projects[project]["profile"]
             profile = Profile(self.profiles[profile_id])
             if port and profile_id in self.fictional:
                 raise ValueError("This ECU is fictional, its CAN IDs are made up. Choose another profile for a real bus.")
             self._disconnect()
-            self.profile = profile
-            base = self.workspace / profile_id
+            if project != getattr(self, "project", None):
+                self.answers = {}
+            self.profile, self.project = profile, project
+            base = self.workspace / project
             self.dbc = DbcStore(base / "dbc")
             if not self.dbc.history():
                 self.dbc.commit((profile.folder / "start.dbc").read_text(encoding="utf-8"), "system", "Starting point from the profile")
-            self.runs = base / "runs"
-            if not self.runs.exists():
-                shutil.copytree(profile.folder / "runs", self.runs, ignore=shutil.ignore_patterns("__pycache__"))
+            self._scripts = base / "scripts"
+            if not self._scripts.exists():
+                old = base / "runs"  # versions before scenarios: one folder with emulation scripts
+                if old.exists():
+                    shutil.copytree(old, self._scripts / "emulation", ignore=shutil.ignore_patterns("__pycache__"))
+                for path in sorted((profile.folder / "scripts").glob("*/*.py")):
+                    target = self._scripts / path.parent.name / path.name
+                    if not target.exists():
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(path, target)
             self.store = SessionStore(base / "sessions")
             self.findings = Findings(base / "findings.jsonl", profile.data.get("findings", []))
-            adapter = SlcanAdapter(port, bitrate or profile.data["transport"].get("bitrate", 500_000), listen_only=mode == "listen") if port else SimAdapter(profile)
+            try:
+                adapter = SlcanAdapter(port, bitrate or profile.data["transport"].get("bitrate", 500_000), listen_only=mode == "listen") if port else SimAdapter(profile)
+            except Exception as exc:
+                if not port:
+                    raise
+                self.connect(actor, project, remember=False)  # the app needs some connection to stay usable
+                raise ValueError(f"{port} could not be opened: {exc}. Is another program using it? The virtual ECU is connected instead.") from exc
             self.bus = Bus(adapter, mode)
             self.diag = Diagnostics(self.bus, profile)
             self.agent_allowed = adapter.simulated
-            if (port, profile_id) != (self.port, getattr(self, "_connected", None)):
-                self.bench = {}
-            self.port, self._connected, self.picked = port, profile_id, True
+            if (port, project) != (self.port, getattr(self, "_connected", None)):
+                self.bench, self.answers = {}, {}
+            if remember:
+                self._save_project(project, port=port)
+            self.port, self._connected, self.picked = port, project, True
             self._last.parent.mkdir(parents=True, exist_ok=True)
-            self._last.write_text(profile_id, encoding="utf-8")
-            self.new_session(actor)
+            self._last.write_text(project, encoding="utf-8")
+            self._new_log(actor)
 
     def new_session(self, actor, note=""):
-        with self.lock:
-            if self.run and self.run.running:
-                raise ValueError("A new session cannot start during a run")
+        """Starts a new log for work by hand. Runs open and close their own."""
+        if self.run and self.run.running:
+            raise ValueError("The active run writes its own log")
+        return self._new_log(actor, note)
+
+    def _new_log(self, actor, note="", number=None):
+        with self._logs:
             old = self.session
             self.session = Session(self.store.folder, {
-                "profile": self.profile.id, "variant": self.profile.variant, "adapter": self.bus.adapter.name,
+                "project": self.project, "number": number, "profile": self.profile.id, "variant": self.profile.variant, "adapter": self.bus.adapter.name,
                 "simulated": self.bus.adapter.simulated, "mode": self.bus.mode, "actor": actor, "note": note,
                 "dbc_rev": self.dbc.history()[-1]["rev"]})
             self.bus.session = self.session
@@ -92,8 +160,10 @@ class App:
             self.run = None
         if self.diag:
             self.diag.close()
+            self.diag = None
         if self.bus:
             self.bus.close()
+            self.bus = None
         if self.session:
             self.session.close()
             self.session = None
@@ -106,7 +176,34 @@ class App:
 
     def uds(self, actor, payload, **options):
         self._check_agent(actor)
-        return self.diag.request(actor, payload, **options)
+        r = self.diag.request(actor, payload, **options)
+        if "response" in r:
+            self.answers[r["request"].replace(" ", "")] = r
+        return r
+
+    def reading(self, actor, group, since=0.0):
+        """Keeps what was just read as one named record with its interpretation, compared with the previous record of the same kind."""
+        values = []
+        for d in self.profile.items("dids"):
+            r = self.answers.get(f"22{int(d['id'], 16):04X}")
+            if d["group"] == group and r and r["t"] >= since:
+                fields = [{"name": f["name"], "value": f.get("label", f.get("value")), "unit": f.get("unit", ""), "status": f.get("status")} for f in r.get("fields", [])]
+                values.append({"did": d["id"], "name": d["name"], "result": r["result"], "raw": (r["response"] or "")[9:] if r["result"] == "positive" else None,
+                               "text": r.get("text"), "fields": fields})
+        if not values:
+            raise ValueError("Nothing was read yet")
+        path = self.workspace / self.project / "readings.jsonl"
+        old = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+        simulated = self.bus.adapter.simulated
+        last = next((x for x in reversed(old) if (x["group"], x["variant"], x["simulated"]) == (group, self.profile.variant, simulated)), None)
+        before = {v["did"]: v["raw"] for v in last["values"]} if last else {}
+        changed = [{"did": v["did"], "name": v["name"], "before": before[v["did"]], "now": v["raw"]} for v in values if v["did"] in before and before[v["did"]] != v["raw"]]
+        record = {"t": time.time(), "actor": actor, "group": group, "variant": self.profile.variant, "simulated": simulated, "session": self.session.id,
+                  "compared_with": last and last["session"], "changed": changed, "values": values}
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        self.session.event(actor, "reading", **{k: v for k, v in record.items() if k != "actor"})
+        return record
 
     # First contact ------------------------------------------------------------
     def bench_check(self, actor, seconds=5.0, read=True):
@@ -122,6 +219,7 @@ class App:
             if read:
                 self._check_agent(actor)
             bus, diag, session = self.bus, self.diag, self.session
+            session.event(actor, "bench_check_start", seconds=seconds, read=read)  # opens the log before the first frame arrives
             report = {"t": time.time(), "mode": bus.mode, "simulated": bus.adapter.simulated, "adapter": bus.adapter.name, "session": session.id,
                       "listen": bench.listen(bus, self.dbc.load()[1], seconds, self.profile.data.get("known_frames", [])), "identify": None, "dtcs": None, "findings": []}
             if bus.adapter.error:
@@ -174,23 +272,42 @@ class App:
         return out
 
     # Run scripts ------------------------------------------------------------
-    def _script(self, name):
+    def _script(self, kind, name):
+        if kind not in KINDS:
+            raise ValueError(f"Kind of script must be one of {', '.join(KINDS)}")
         if not re.fullmatch(r"[a-z0-9_]{1,60}", name):
             raise ValueError("Script name: lowercase letters, digits and _ only")
-        return self.runs / f"{name}.py"
+        return self._scripts / kind / f"{name}.py"
+
+    def _load(self, kind, name, db):
+        path = self._script(kind, name)
+        if not path.exists() and (kind, name) == ("emulation", "manual"):
+            return manual_script(db)
+        if not path.exists() and (kind, name) == ("diagnostic", "standard"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(STANDARD, encoding="utf-8")
+        if not path.exists():
+            raise KeyError(f"{kind} script {name}")
+        return load_script(path)
 
     def scripts(self):
-        return [{"name": p.stem, "source": p.read_text(encoding="utf-8")} for p in sorted(self.runs.glob("*.py"))]
+        """All scripts of the project by kind. `builtin` ones are generated and cannot be edited."""
+        out = {k: [{"name": p.stem, "source": p.read_text(encoding="utf-8")} for p in sorted((self._scripts / k).glob("*.py"))] for k in KINDS}
+        for kind, name, source in (("emulation", "manual", manual_script(self.dbc.load()[1]).source), ("diagnostic", "standard", STANDARD)):
+            if not any(s["name"] == name for s in out[kind]):
+                out[kind].insert(0, {"name": name, "source": source, "builtin": kind == "emulation"})
+        return out
 
-    def save_script(self, actor, name, source):
-        path = self._script(name)
+    def save_script(self, actor, name, source, kind="emulation"):
+        path = self._script(kind, name)
         compile(source, path.name, "exec")
+        path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
-            history = self.runs / "history"
+            history = path.parent / "history"
             history.mkdir(exist_ok=True)
             shutil.copy2(path, history / f"{name}_{time.time_ns()}.py")
         path.write_text(source, encoding="utf-8")
-        self.session.event(actor, "script_saved", name=name)
+        self.session.event(actor, "script_saved", kind=kind, name=name)
 
     def allow_agent(self, allowed):
         """One approval per connection: afterwards agents may start runs and change signals on the real bus."""
@@ -217,7 +334,8 @@ class App:
             if not self._screens and self.run and self.run.running:
                 self.run.human_left()
 
-    def start_loop(self, actor, name, rev=None, note=""):
+    def start_loop(self, actor, name, rev=None, note="", *, scenario=None, diagnostic="standard", confirmed=False):
+        """`confirmed`: the human has seen and allowed the writing requests the diagnostic script declares."""
         with self.lock:
             if self.run and self.run.running:
                 raise ValueError("A run is already active")
@@ -225,12 +343,24 @@ class App:
             if self.bus.mode != "full":
                 raise PermissionError("Runs need a connection with full access")
             rev, db = self.dbc.load(rev)
-            script = manual_script(db) if name == "manual" and not self._script(name).exists() else load_script(self._script(name))
-            self.new_session(actor, note or f"Run {name}")
-            self.run = LoopRun(self.bus, self.diag, self.profile, db, rev, script, actor, note)
-            self.run.report["session"] = self.session.id
+            parts = {k: self._load(k, n, db) if n else None for k, n in zip(KINDS, (name, scenario, diagnostic))}
+            allowed = writes(parts["diagnostic"]) if parts["diagnostic"] else []
+            if allowed and not (confirmed and actor == "human"):
+                raise PermissionError(f"The diagnostic script {diagnostic} changes the ECU ({', '.join(allowed)}). The human has to confirm that when starting the run.")
+            number = self.store.next_number()
+            self._new_log(actor, note, number)
+            self.run = LoopRun(self.bus, self.diag, self.profile, db, rev, parts["emulation"], actor, note, scenario=parts["scenario"],
+                               diagnostic=parts["diagnostic"], allowed=allowed, ended=lambda: self._new_log("human"))
+            self.run._report["number"] = number
+            self.run._report["session"] = self.session.id
             self.run.start()
             return self.run.report
+
+    def hold(self, actor, on):
+        with self.lock:
+            if not self.run or not self.run.running:
+                raise ValueError("No run is active")
+            return self.run.hold(actor, on)
 
     def set_signals(self, actor, values):
         with self.lock:
@@ -248,8 +378,8 @@ class App:
 
     def state(self):
         p, t = self.profile, self.profile.data["transport"]
-        return {"port": self.port, "picked": self.picked, "bench": self.bench, "profile": p.id, "profile_name": p.data["name"], "profiles": self.names, "fictional": self.fictional, "variant": p.variant,
-                "variants": p.data["variants"], "transport": t, "tips": p.data.get("tips", {}), "default_run": p.data.get("default_run"), "adapter": self.bus.adapter.name,
+        return {"port": self.port, "picked": self.picked, "bench": self.bench, "profile": p.id, "profile_name": self.projects[self.project]["name"], "ecu_name": p.data["name"], "profiles": self.names, "fictional": self.fictional, "variant": p.variant,
+                "variants": p.data["variants"], "transport": t, "tips": p.data.get("tips", {}), "project": self.project, "projects": self.projects, "setup": self.setup, "folder": str(self.workspace / self.project), "profile_folder": str(p.folder), "adapter": self.bus.adapter.name,
                 "simulated": self.bus.adapter.simulated, "mode": self.bus.mode, "adapter_note": self.bus.adapter.note, "adapter_error": self.bus.adapter.error, "agent_allowed": self.agent_allowed, "session": self.session.id,
                 "dbc_rev": self.dbc.history()[-1]["rev"], "loop": self.run.report if self.run else None,
                 "approvals": [a for a in self.diag.approvals.values()][-20:]}

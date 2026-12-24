@@ -1,6 +1,6 @@
 const fragment = new URLSearchParams(location.hash.slice(1)).get("token");
-if (fragment) { sessionStorage.setItem("token", fragment); history.replaceState(null, "", location.pathname); }
-const TOKEN = sessionStorage.getItem("token") || "";
+if (fragment) { localStorage.setItem("token", fragment); history.replaceState(null, "", location.pathname); }
+const TOKEN = localStorage.getItem("token") || "";
 const $ = (id) => document.getElementById(id);
 
 // Text always enters the document as text, never as HTML: logs and scripts may contain any characters.
@@ -18,7 +18,7 @@ function h(tag, props = {}, ...children) {
 }
 const badge = (text, kind = "") => h("span", { class: `badge ${kind}` }, text);
 const card = (title, ...c) => h("section", { class: "card" }, title && h("h3", {}, title), ...c);
-const table = (head, rows) => h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, head.map((x) => h("th", {}, x)))), h("tbody", {}, rows)));
+const table = (head, rows) => h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, head.map((x, i) => h("th", { class: rows[0]?.children[i]?.className === "num" && "num" }, x)))), h("tbody", {}, rows)));
 const cell = (...c) => h("td", {}, ...c), num = (c) => h("td", { class: "num" }, c), mono = (c) => h("span", { class: "mono" }, c);
 const fmt = (v) => typeof v === "number" ? v.toLocaleString("en-GB", { maximumFractionDigits: 3 }) : v ?? "–";
 const clock = (t) => { const d = new Date(t * 1000); return d.toLocaleTimeString("en-GB") + "." + String(d.getMilliseconds()).padStart(3, "0"); };
@@ -39,121 +39,183 @@ async function api(method, path, body) {
 const guard = (fn) => async (e) => { const b = e?.currentTarget; if (b?.tagName === "BUTTON") b.disabled = true; try { await fn(e); } catch (x) { toast(x.message); } finally { if (b?.tagName === "BUTTON") b.disabled = false; } };
 function ask(title, text, action, run, danger = false) {
   const d = $("dialog");
-  d.replaceChildren(h("h2", {}, title), h("p", {}, text), h("div", { class: "row end" }, h("button", { onclick: () => d.close() }, "Cancel"),
+  d.replaceChildren(h("h2", {}, title), h("div", {}, text), h("div", { class: "row end" }, h("button", { onclick: () => d.close() }, "Cancel"),
     h("button", { class: danger ? "danger" : "primary", onclick: guard(async () => { d.close(); await run(); }) }, action)));
   d.showModal();
 }
 
-let live = null, defs = null, view = sessionStorage.view || "start", sub = "Measurements", sessionId = null, dbcRev = null, script = null, lastLoop = "";
-const answers = [];
+let live = null, defs = null, view = sessionStorage.view || "main", sub = "Measurements", sessionId = null, dbcRev = null, script = null;
 const state = () => live.state;
 
-// Start: the way from the cable to the fault memory --------------------------
-const ACCESS = { listen: ["Listen only", "No frame is sent."], read: ["Read only", "Only UDS services that read. Writing is refused, even by mistake."], full: ["Full access", "Emulator, control and output tests. Writing UDS services ask first."] };
-let ports = [], busy = "", chosen = {}, seconds = 5;
-async function connect(profile, port, mode) {
-  live.state = await api("POST", "/connect", { profile, port: port || null, mode });
-  dbcRev = script = sessionId = null; answers.length = 0;
+// Shared: project, connection and access ------------------------------------
+const ACCESS = { listen: ["Listen only", "No frame is sent."], read: ["Read only", "Only UDS services that read. Writing is refused, even by mistake."], full: ["Full access", "Runs, control and output tests. Writing UDS services ask first."] };
+let ports = [], busy = "", seconds = 5, scripts = null;
+const lines = (l) => h("ul", {}, l.map((x) => h("li", {}, x)));
+const pick = (label, options, value, change, props = {}) => { const el = h("select", { "aria-label": label, ...props, onchange: guard(() => change(el.value)) }, options.map(([v, t]) => h("option", { value: v, selected: v === (value ?? "") }, t))); return el; };
+const goto = (v, s) => { view = v; if (v === "project" && s) part = s; else if (s) sub = s; $("content").scrollTop = 0; return render(); };
+const go = (label, v, s, cls = "link") => h("button", { class: cls, onclick: () => goto(v, s) }, label);
+async function connect(project, port, mode, remember = true) {
+  if (state().loop?.state === "running") throw new Error("Stop the run first");
+  live.state = await api("POST", "/connect", { profile: project, port: port || null, mode, remember });
+  dbcRev = sessionId = null; Object.assign(watch, { run: null, first: null, last: null, error: null, t: 0, ft: 0 });
 }
 // One long step at a time. The button says what is happening, a failure is shown and the page stays usable.
 const step = (name, run) => async () => { if (busy) return; busy = name; render(); try { await run(); } catch (e) { toast(e.message); } finally { busy = ""; await reload(); } };
 function changeAccess(mode) {
-  const s = state(), run = step("access", () => connect(s.profile, s.port, mode));
+  const s = state(), run = step("access", () => connect(s.project, s.port, mode));
   if (mode === "full" && !s.simulated) ask("Allow full access?", "The emulator may then send messages to the ECU. Only on an isolated test bench, never on a vehicle.", "Allow", run, true); else run();
+}
+function connectReal(port) {
+  const s = state();
+  ask(`Connect ${port}?`, h("div", {}, "The app only listens at first. Please check:", lines(["The ECU is on an isolated bench, not in a vehicle.", "Bench power supply with current limit, common ground with the adapter.", "CAN high to CAN high, CAN low to CAN low. With power off 60 ohm between them.", `Bit rate of this ECU: ${(s.transport.bitrate || 500000) / 1000} kbit/s.`])), "Connect, listen only", step("connect", () => connect(s.project, port, "listen")));
+}
+const portName = (p) => { const x = ports.find((q) => q.port === p); return x ? `${x.text} (${x.port})` : p; };
+function connectionNote() {
+  const s = state(); if (!s.simulated || s.fictional.includes(s.profile)) return null;
+  const port = ports.find((p) => p.port === s.setup.port)?.port || ports.find((p) => p.can)?.port;
+  if (!port) return s.setup.port ? h("section", { class: "card note" }, h("b", {}, `${s.setup.port} is not plugged in. `), "You are working with the virtual ECU. Its answers say nothing about the real one.") : null;
+  return h("section", { class: "card note" }, h("div", { class: "row" }, h("span", { style: "flex:1" }, h("b", {}, `${portName(port)} is not connected. `), "You are working with the virtual ECU. Its answers say nothing about the real one."), h("button", { class: "primary", disabled: Boolean(busy), onclick: () => connectReal(port) }, "Connect")));
 }
 function accessNote(need, what) {
   const s = state(); if (s.mode === need || s.mode === "full") return null;
   return h("section", { class: "card note" }, h("div", { class: "row" }, h("span", { style: "flex:1" }, h("b", {}, ACCESS[s.mode][0] + ". "), what), h("button", { onclick: () => changeAccess(need) }, need === "read" ? "Allow reading" : "Allow full access")));
 }
-async function start() {
-  ports = await api("GET", "/ports");
-  const s = state(), b = s.bench, listened = b.listen, read = b.read, real = !s.simulated, found = ports.filter((p) => p.can);
-  const wish = chosen.port ?? s.port ?? (s.picked ? "" : found[0]?.port ?? "");
-  // a fictional ECU has made-up CAN IDs, so it is never offered on a real bus
-  const usable = Object.entries(s.profiles).filter(([id]) => !wish || !s.fictional.includes(id)), want = chosen.profile ?? s.profile;
-  const ecu = usable.some(([id]) => id === want) ? want : usable[0]?.[0];
-  const profile = h("select", { "aria-label": "ECU", onchange: () => { chosen.profile = profile.value; render(); } }, usable.map(([id, name]) => h("option", { value: id, selected: id === ecu }, name)));
-  const port = h("select", { "aria-label": "Adapter", onchange: () => { chosen.port = port.value; render(); } }, h("option", { value: "" }, "Virtual ECU (practise)"), ports.map((p) => h("option", { value: p.port, selected: p.port === wish }, `${p.text} (${p.port})`)));
-  const connected = ecu === s.profile && (wish || null) === s.port && !s.adapter_error;
-  const now = busy ? 0 : !connected ? 1 : !listened ? 2 : !read?.identify.reachable ? 3 : 4;
-  const card4 = (n, title, state, ...body) => h("section", { class: `card step ${n === now ? "current" : ""}`, "aria-current": n === now && "step" }, h("div", { class: "row" }, h("span", { class: `dot ${state ? "done" : ""}`, "aria-hidden": "true" }, state ? "✓" : n), h("h3", { style: "flex:1;margin:0" }, title), state), h("div", { class: "step-body" }, body));
-  const button = (n, name, label, waiting, run) => h("button", { class: n === now && "primary", disabled: Boolean(busy) || !ecu || (n > 1 && !connected), onclick: step(name, run) }, busy === name ? waiting : label);
-  const secs = h("input", { type: "number", min: 1, max: 60, value: seconds, "aria-label": "Seconds to listen", style: "width:72px", onchange: () => { seconds = Math.min(60, Math.max(1, Number(secs.value) || 5)); } });
-  const go = (label, v, t) => h("button", { onclick: () => { view = v; if (t) sub = t; $("content").scrollTop = 0; render(); } }, label);
-  const i = read?.identify, d = read?.dtcs, active = d?.dtcs?.filter((x) => x.active).length, missing = d?.dtcs?.filter((x) => x.active && x.message_id) || [];
-  return [
-    card4(1, "Connect", connected && badge(real ? "real bus" : "virtual ECU", real ? "ok" : "info"),
-      h("div", { class: "row fields" }, h("label", {}, "ECU", profile), h("label", {}, "Adapter", port), button(1, "connect", connected ? "Reconnect" : wish ? "Connect, listen only" : "Connect", "Connecting …", async () => { await connect(profile.value, port.value, port.value ? "listen" : "full"); chosen = {}; watch = { ...watch, run: null, first: null, last: null, error: null, t: 0 }; })),
-      !ecu && h("p", {}, "No profile for a real ECU yet. The README explains how to add one."),
-      !found.length && h("p", { class: "muted small" }, "No CANable found. Plug it in and open this page again, or practise with the virtual ECU."),
-      wish && h("details", {}, h("summary", {}, "Check before connecting"), h("ul", {}, ["The ECU is on an isolated bench, not in a vehicle.", "Supply from a bench power supply with current limit, common ground with the CANable.", "CAN high to CAN high, CAN low to CAN low. With power off, 60 ohm between them (120 ohm at both ends).", `Bit rate of this profile: ${(s.transport.bitrate || 500000) / 1000} kbit/s.`].map((x) => h("li", {}, x)))),
-      s.adapter_error && h("p", {}, badge(s.adapter_error, "bad")), connected && s.adapter_note && h("p", { class: "muted small" }, s.adapter_note + ".")),
-    card4(2, "Listen", listened && badge(`${fmt(listened.frames)} frames`, listened.frames ? "ok" : "warn"), h("p", { class: "muted" }, "Collects what the ECU sends on its own. The app sends no frame."),
-      h("div", { class: "row" }, button(2, "listen", listened ? "Listen again" : "Listen", `Listening for ${seconds} s …`, async () => { await api("POST", "/bench-check", { seconds, read: false }); }), secs, " seconds"),
-      listened?.hint && h("p", {}, listened.hint),
-      listened?.expected.length > 0 && [h("p", {}, badge(`${listened.expected.filter((e) => e.seen).length} of ${listened.expected.length} known messages`, listened.expected.every((e) => e.seen) ? "ok" : "warn"), " ", listened.expected.map((e) => `${e.id} ${e.seen ? "seen" : "missing"}`).join(", ")), h("p", { class: "muted small" }, s.tips.listen)],
-      listened?.messages.length > 0 && table(["ID", "Name in DBC", "Cycle", "Count"], listened.messages.map((m) => h("tr", {}, cell(mono(hex(m.id, m.ext))), cell(m.name || h("span", { class: "muted" }, "unknown")), num(m.period_ms ? fmt(m.period_ms) + " ms" : "–"), num(fmt(m.count)))))),
-    card4(3, "Identify and read faults", i && badge(i.variant ? "variant found" : i.reachable ? "variant open" : "no answer", i.variant ? "ok" : "warn"),
-      h("p", { class: "muted" }, `Asks on ${s.transport.request_id} for identification and trouble codes. Only reading services are possible, nothing is written.`),
-      button(3, "read", s.mode === "listen" ? "Allow reading and read" : read ? "Read again" : "Read ECU", "Reading …", async () => { if (s.mode === "listen") await connect(s.profile, s.port, "read"); await api("POST", "/bench-check", { seconds: 0 }); }),
-      i && [h("p", {}, i.variant && [h("b", {}, i.variant), " "], read.simulated && evidence("simulated"), " ", i.hint), table(["Identifier", "Answer"], i.answers.map((a) => h("tr", {}, cell(a.name || "–", " ", h("small", { class: "muted mono" }, a.did)), cell(a.result === "positive" ? [a.value || h("span", { class: "muted" }, "empty"), a.fields?.map((f) => h("div", { class: "small muted" }, `${f.name}: ${f.value}`))] : h("span", { class: "muted" }, a.text))))), s.tips.identify && h("p", { class: "muted small" }, s.tips.identify)],
-      missing.length > 0 && h("p", {}, h("b", {}, `The ECU misses ${missing.length} message${missing.length === 1 ? "" : "s"}. `), "Send them on the Control page and watch the faults change. ", go("Control signals", "control")),
-      d && [h("h4", {}, d.dtcs ? `${d.dtcs.length} trouble code${d.dtcs.length === 1 ? "" : "s"}, ${active} active` : `Fault memory: ${d.text}`), d.dtcs?.map(dtcView)],
-      read?.findings.length > 0 && h("p", { class: "muted small" }, `Logged with source as ${read.findings.join(", ")}. `, go("Open findings", "findings"))),
-    card4(4, "Go on", null, h("p", { class: "muted" }, "What this connection may do. You can change it at any time."),
-      h("div", { class: "row choice" }, Object.entries(ACCESS).map(([m, [label]]) => h("button", { class: m === s.mode && "active", "aria-pressed": String(m === s.mode), disabled: Boolean(busy) || !connected, onclick: () => m !== s.mode && changeAccess(m) }, label))), h("p", { class: "small" }, ACCESS[s.mode][1]),
-      h("label", { class: "row" }, "Variant ", (() => { const v = h("select", { onchange: guard(async () => { await api("POST", "/variant/" + v.value); await reload(); }) }, s.variants.map((x) => h("option", { value: x.id, selected: x.id === s.variant }, x.name))); return v; })()),
-      h("div", { class: "row", style: "margin-top:12px" }, go("Read measurements", "diagnostics", "Measurements"), go("Control signals", "control"), go("Run a script", "loop")))];
-}
+const accessSwitch = () => { const s = state(); return h("div", { class: "row choice access", role: "group", "aria-label": "Access" }, Object.entries(ACCESS).map(([m, [label, text]]) => h("button", { class: m === s.mode && "active", title: text, "aria-pressed": String(m === s.mode), disabled: Boolean(busy) || s.loop?.state === "running", onclick: () => m !== s.mode && changeAccess(m) }, label))); };
+const variantPick = () => { const s = state(); return pick("Variant", s.variants.map((x) => [x.id, x.name]), s.variant, async (v) => { await api("POST", "/variant/" + v); await reload(); }); };
+const configure = async (change) => { live.state = await api("PATCH", "/project", change); };
 
-const dtcView = (d) => h("div", { class: "item" }, h("div", {}, h("b", {}, d.sae || d.code), " ", d.text || "No definition", h("br"), h("small", { class: "muted mono" }, `${d.code} · Status 0x${d.status.toString(16).toUpperCase().padStart(2, "0")}`)), badge(d.active ? "active" : "stored", d.active ? "bad" : "warn"));
-// Diagnostics ------------------------------------------------------------------
+// Main: one run at a glance ---------------------------------------------------
+let runNote = "";
+async function main() {
+  [ports, scripts] = await Promise.all([api("GET", "/ports"), api("GET", "/scripts")]);
+  const list = await entries(), s = state(), running = s.loop?.state === "running", set = s.setup;
+  const options = (kind, none) => [...(none ? [["", none]] : []), ...scripts[kind].map((x) => [x.name, x.name])];
+  const row = (label, control, edit) => h("div", { class: "part" }, h("span", { class: "small muted" }, label), h("div", {}, control), edit);
+  const edit = (kind) => h("button", { class: "link", onclick: () => { scriptKind = kind; script = set[kind]; goto("project", "Scripts"); } }, "Edit");
+  const choose = (label, kind, none) => row(label, pick(label, options(kind, none), set[kind], (v) => configure({ [kind]: v || null }), { disabled: running }), edit(kind));
+  const note = h("input", { placeholder: "What do you want to find out? (optional)", "aria-label": "Note for the run", value: runNote, disabled: running, oninput: () => { runNote = note.value; } });
+  const start = guard(async () => {
+    const declared = scripts.diagnostic.find((x) => x.name === state().setup.diagnostic)?.source.match(/^WRITES\s*=\s*\[([^\]]*)\]/m)?.[1].trim(), c = state().setup;
+    const run = async (confirmed) => { await api("POST", "/loop", { script: c.emulation, scenario: c.scenario, diagnostic: c.diagnostic, note: runNote, confirmed }); runNote = ""; await reload(); };
+    if (declared) ask("This run changes the ECU", `The diagnostic script "${c.diagnostic}" may send: ${declared}. Everything else that writes stays blocked.`, "Allow and run", () => run(true), true); else await run(false);
+  });
+  drawnRunning = running; setTimeout(updateMain);
+  return [connectionNote(), accessNote("full", "Runs cannot send."),
+    card(null, h("div", { class: "row runbar" }, h("div", { id: "run-state", style: "flex:1;min-width:200px" }), note,
+      h("button", { class: "primary", id: "run-start", onclick: start }, "Run"), h("button", { id: "run-hold", title: "Freezes the scenario, messages keep running", onclick: guard(async () => { await api("POST", "/loop/hold", { approve: !state().loop.held }); }) }, "Hold"), h("button", { class: "danger", id: "run-stop", onclick: guard(() => api("DELETE", "/loop")) }, "Stop")), h("progress", { id: "run-progress", max: 1, value: 0, "aria-label": "Progress of the run" })),
+    h("div", { class: "flow" },
+      h("section", { class: "card node", id: "node-emulator" }, h("h3", {}, "Vehicle emulator"), choose("Scenario", "scenario", "none"), choose("Emulation script", "emulation"), row("DBC", `revision ${s.dbc_rev}`, go("Edit", "project", "DBC")), h("p", { class: "small muted", id: "flow-sent" })),
+      h("div", { class: "wire", id: "wire-can" }, h("span", {}, "messages")),
+      h("section", { class: "card node ecu" }, h("h3", {}, "ECU"), h("p", {}, s.simulated ? "Virtual ECU" : s.adapter), accessSwitch(), h("p", { class: "small muted", id: "flow-received" })),
+      h("div", { class: "wire", id: "wire-uds" }, h("span", {}, "UDS")),
+      h("section", { class: "card node", id: "node-diagnostics" }, h("h3", {}, "Diagnostic manager"), choose("Diagnostic script", "diagnostic", "none"), row("Variant", variantPick()), h("p", { class: "small muted" }, `${defs.dids.length} identifiers, ${defs.dtcs.length} trouble codes known`), h("p", { class: "small", id: "flow-faults" }))),
+    h("div", { id: "report" }), h("div", { id: "charts" }),
+    firstContact(),
+    h("details", { class: "card", id: "bus-card", open: busOpen, ontoggle: (e) => { busOpen = e.target.open; } }, h("summary", {}, h("b", {}, "Messages on the bus")), h("div", { id: "bus" }, live.messages.length ? busTable() : h("p", { class: "muted" }, "None yet."))),
+    card("Latest entries", list.length ? list.slice(0, 5).map(logRow) : h("p", { class: "muted" }, "Nothing recorded yet. Choose a scenario and press Run."), list.length > 5 && go(`All ${list.length} entries`, "runs"))];
+}
+let busOpen = false, lastRun = "", drawnRunning = false;
+function updateMain(force) {
+  if (!$("run-state")) return;
+  const s = state(), r = s.loop, on = r?.state === "running", endless = on && !r.duration_s;
+  if (drawnRunning !== on) { render().catch((e) => toast(e.message)); return; }  // choices lock during a run and open again after it
+  $("run-state").replaceChildren(h("b", {}, r ? `Run ${r.number} ` : "Ready "), r ? badge(on ? r.held ? "on hold" : "running" : STATES[r.state][0], on ? r.held ? "warn" : "info" : STATES[r.state][1]) : "", on ? ` ${fmt(r.t)} s${endless ? ", until you stop it" : ` of ${fmt(r.duration_s)} s`}` : "");
+  $("run-progress").hidden = !on || endless; $("run-progress").value = on ? r.progress : 0;
+  $("run-start").disabled = on || s.mode !== "full"; $("run-hold").disabled = $("run-stop").disabled = !on; $("run-hold").textContent = on && r.held ? "Continue" : "Hold";
+  const count = (x) => new Set(live.messages.filter((m) => m.sender.startsWith(x)).map((m) => m.id)).size, faults = r?.faults?.now;
+  $("node-emulator").classList.toggle("on", on); $("wire-can").classList.toggle("on", on); $("node-diagnostics").classList.toggle("on", on && Boolean(r.diagnostic)); $("wire-uds").classList.toggle("on", on && Boolean(r.diagnostic));
+  $("flow-sent").textContent = on ? `${count("emulator") - r.muted.length} messages running${r.muted.length ? `, off: ${r.muted.join(", ")}` : ""}` : "";
+  $("flow-received").textContent = `The ECU sends ${count("ecu")} different message${count("ecu") === 1 ? "" : "s"}`;
+  $("flow-faults").replaceChildren(...(faults ? [badge(`${faults.filter((d) => d.active).length} active faults`, faults.some((d) => d.active) ? "bad" : "ok"), ` ${faults.length} stored`] : []));
+  const key = JSON.stringify([r?.number, r?.state, r?.checks, r?.faults, r?.diagnostic_error, r?.error]);
+  if (key !== lastRun || force || !$("report").childElementCount) { $("report").replaceChildren(...(r ? [card(`Result of run ${r.number}`, reportView(r))] : [])); if (r && !on && (key !== lastRun || !$("charts").childElementCount)) loopCharts().catch((e) => toast(e.message)); lastRun = key; }
+}
+const STATES = { running: ["running", "info"], done: ["done", "ok"], error: ["error", "bad"], stopped: ["stopped", "warn"] };
+function firstContact() {
+  const s = state(), b = s.bench, listened = b.listen, read = b.read, running = s.loop?.state === "running";
+  const button = (name, label, waiting, run, main) => h("button", { class: main && "primary", disabled: Boolean(busy) || running, onclick: step(name, run) }, busy === name ? waiting : label);
+  const secs = h("input", { type: "number", min: 1, max: 60, value: seconds, "aria-label": "Seconds to listen", style: "width:72px", onchange: () => { seconds = Math.min(60, Math.max(1, Number(secs.value) || 5)); } });
+  const i = read?.identify, d = read?.dtcs, active = d?.dtcs?.filter((x) => x.active).length, real = !s.simulated, next = !listened ? 1 : !i?.reachable ? 2 : 0;
+  return h("details", { class: "card", id: "first-contact", open: Boolean((real && next) || busy === "listen" || busy === "read" || contactOpen), ontoggle: (e) => { contactOpen = e.target.open; } }, h("summary", {}, h("b", {}, "First contact "), h("span", { class: "muted" }, "listen, then identify the ECU. Writes nothing. "), i?.variant ? badge("variant found", "ok") : real && badge("next step", "info")),
+    h("div", { class: "row", style: "margin-top:10px" }, button("listen", listened ? "Listen again" : "1. Listen", `Listening for ${seconds} s …`, () => api("POST", "/bench-check", { seconds, read: false }), real && next === 1), secs, "seconds",
+      button("read", s.mode === "listen" ? "2. Allow reading and read" : i ? "Read again" : "2. Read variant and faults", "Reading …", async () => { if (s.mode === "listen") await connect(s.project, s.port, "read"); await api("POST", "/bench-check", { seconds: 0 }); }, real && next === 2)),
+    s.adapter_note && h("p", { class: "muted small" }, s.adapter_note + "."),
+    listened && [h("h4", {}, `${fmt(listened.frames)} frames received`), listened.hint && h("p", {}, listened.hint),
+      listened.expected.length > 0 && [h("p", {}, badge(`${listened.expected.filter((e) => e.seen).length} of ${listened.expected.length} known messages`, listened.expected.every((e) => e.seen) ? "ok" : "warn"), " ", listened.expected.map((e) => `${e.id} ${e.seen ? "seen" : "missing"}`).join(", ")), h("p", { class: "muted small" }, s.tips.listen)],
+      listened.messages.length > 0 && table(["ID", "Name in DBC", "Cycle", "Count"], listened.messages.map((m) => h("tr", {}, cell(mono(hex(m.id, m.ext))), cell(m.name || h("span", { class: "muted" }, "unknown")), num(m.period_ms ? fmt(m.period_ms) + " ms" : "–"), num(fmt(m.count)))))],
+    i && [h("h4", {}, i.variant || (i.reachable ? "Variant open" : "No answer")), h("p", {}, read.simulated && evidence("simulated"), " ", i.hint),
+      table(["Identifier", "Answer"], i.answers.map((a) => h("tr", {}, cell(a.name || "–", " ", h("small", { class: "muted mono" }, a.did)), cell(a.result === "positive" ? [a.value || h("span", { class: "muted" }, "empty"), a.fields?.map((f) => h("div", { class: "small muted" }, `${f.name}: ${f.value}`))] : h("span", { class: "muted" }, a.text))))), s.tips.identify && h("p", { class: "muted small" }, s.tips.identify)],
+    d && [h("h4", {}, d.dtcs ? `${d.dtcs.length} trouble code${d.dtcs.length === 1 ? "" : "s"}, ${active} active` : `Fault memory: ${d.text}`), d.dtcs?.map((x) => dtcView(x))],
+    read?.findings.length > 0 && h("p", { class: "muted small" }, `Logged with source as ${read.findings.join(", ")}. `, go("Open findings", "project", "Findings")));
+}
+let contactOpen = false;
+
+const dtcView = (d, extra) => h("div", { class: "item" }, h("div", {}, h("b", {}, d.sae || d.code), " ", d.text || "No definition", h("br"), h("small", { class: "muted mono" }, `${d.code} · Status 0x${d.status.toString(16).toUpperCase().padStart(2, "0")}`), d.condition && h("div", { class: "small muted" }, "Set when: " + d.condition), d.effect && h("div", { class: "small muted" }, "Effect: " + d.effect), extra?.[1]), extra?.[0], badge(d.active ? "active" : "stored", d.active ? "bad" : "warn"));
+// Diagnostics: every answer appears in the row that asked --------------------
+let got = {}, readings = {}, progress = null;
+const clean = (r) => r.replace(/\s/g, "").toUpperCase();
 async function uds(request, confirmed = false) {
+  request = clean(request);
   const r = await api("POST", "/uds", { request, confirmed });
   if (r.result === "approval_required") throw new Error("This service needs a confirmation");
-  answers.unshift(r); answers.length = Math.min(answers.length, 30);
-  if (view === "diagnostics") render();
+  got[request] = r; document.querySelectorAll(`[data-answer="${request}"]`).forEach((el) => el.replaceChildren(...answerView(r)));
   return r;
 }
 function answerView(r) {
-  return h("div", { class: "item" }, h("div", {},
-    h("small", { class: "muted" }, `${clock(r.t)} · ${who(r.actor)} · ${fmt(r.ms)} ms${r.name ? " · " + r.name : ""} `, r.simulated && evidence("simulated")),
-    r.result !== "positive" && h("div", {}, badge(r.result === "timeout" ? "No response" : "Rejected", "bad"), " ", r.text),
-    (r.fields || []).map((f) => h("div", {}, h("span", { class: "muted small" }, f.name), h("div", {}, h("span", { class: f.raw === f.value ? "mono" : "big" }, f.label ?? fmt(f.value)), " ", f.unit, " ", f.error && badge(f.error, "bad"), " ", evidence(f.status)))),
-    r.dtcs && (r.dtcs.length ? r.dtcs.map(dtcView) : h("p", {}, "No trouble code stored.")),
-    h("div", { class: "mono muted" }, "→ " + r.request), h("div", { class: "mono" }, "← " + (r.response || "none"))));
+  if (!r) return [h("span", { class: "muted small" }, "not read yet")];
+  const value = (f) => h("div", { class: "value" }, r.fields.length > 1 && h("span", { class: "muted small" }, f.name + " "), h("span", { class: f.raw === f.value ? "mono" : "read" }, f.label ?? (f.value === "" ? "empty" : fmt(f.value))), f.unit && " " + unit(f.unit), " ", f.error && badge(f.error, "bad"), f.status !== "source_verified" && f.status !== "simulated" && evidence(f.status));
+  return [r.result !== "positive" ? h("div", {}, badge(r.result === "timeout" ? "no answer" : "rejected", "bad"), " ", r.text) : r.fields ? h("div", {}, r.fields.map(value)) : h("div", {}, badge("done", "ok")),
+    h("details", { class: "small muted" }, h("summary", {}, clock(r.t).slice(0, 8), r.simulated && " · simulated"), h("div", { class: "mono" }, "→ " + r.request), h("div", { class: "mono" }, "← " + (r.response || "none")), h("div", {}, `${fmt(r.ms)} ms, ${who(r.actor)}`))];
 }
-function diagnostics() {
-  const groups = { Measurements: [], Identification: [], "Fault memory": null, "Output tests": null, Coding: [], Raw: null };
+const answer = (request) => { request = clean(request); return h("div", { class: "answer", "data-answer": request, "aria-live": "polite" }, answerView(got[request])); };
+async function readAll(group, list, read) {
+  if (progress) return;
+  const since = Date.now() / 1000 - 0.05; let n = 0, any = false;
+  try {
+    for (const d of list) { progress = `${++n} of ${list.length}`; if ($("read-all")) $("read-all").textContent = "Reading " + progress; const r = await uds(read(d)); if (r.result !== "timeout") any = true; if (r.result === "timeout" && n === 1) throw new Error("No answer. Check the connection, nothing else was tried."); }
+  } finally { progress = null; if (any) readings[group] = await api("POST", "/readings", { group, since }); render(); }
+}
+function readingNote(group) {
+  const r = readings[group]; if (!r) return h("p", { class: "small muted", style: "margin:6px 0 0" }, "Read all also saves the values with their meaning under Runs.");
+  return h("p", { class: "small", style: "margin:6px 0 0" }, badge("saved", "ok"), ` ${r.values.length} values at ${clock(r.t).slice(0, 8)}. `, !r.compared_with ? "First record of this kind. " : r.changed.length ? h("b", {}, `Changed since the last record: ${r.changed.map((c) => `${c.name} ${c.before} → ${c.now}`).join(", ")}. `) : "No change since the last record. ", h("button", { class: "link", onclick: () => { sessionId = r.session; goto("runs"); } }, "Open"));
+}
+async function diagnostics() {
+  got = { ...got, ...await api("GET", "/answers") };
+  const groups = { Measurements: [], Identification: [], "Fault memory": null, "Output tests": null, Coding: [] };
   for (const d of defs.dids) (groups[d.group] || groups.Measurements).push(d);
   const read = (d) => "22" + d.id.slice(2).padStart(4, "0");
   const confirm = (title, text, request, label) => ask(title, text, label, () => uds(request, true), true);
   const locked = state().mode !== "full", mute = state().mode === "listen";
   let body;
-  if (groups[sub]) body = card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `${groups[sub].length} identifier(s)`),
-    h("button", { disabled: mute, onclick: guard(async () => { for (const d of groups[sub]) await uds(read(d)); }) }, "Read all")),
-    groups[sub].map((d) => h("div", { class: "item" }, h("div", {}, d.name, " ", evidence(d.status), h("br"), h("small", { class: "muted mono" }, "DID " + d.id)),
-      h("button", { disabled: mute, onclick: guard(() => uds(read(d))) }, "Read"),
-      sub === "Coding" && d.writable && h("button", { class: "danger", disabled: locked, onclick: () => { const v = prompt(`New value for ${d.name} as hex`); if (v) confirm("Write coding", `${d.name} (${d.id}) will be set to ${v}. Read the old value first.${d.warning ? " Warning: " + d.warning : ""}`, "2E" + d.id.slice(2) + v, "Write"); } }, "Write"))));
-  else if (sub === "Fault memory") body = card("Fault memory", h("div", { class: "row" }, h("button", { class: "primary", disabled: mute, onclick: guard(() => uds("1902FF")) }, "Read"),
-    h("button", { class: "danger", disabled: locked, onclick: () => confirm("Clear fault memory", "All entries and their environment data will be lost in the ECU.", "14FFFFFF", "Clear") }, "Clear")),
-    h("h4", {}, `${defs.dtcs.length} known trouble codes of this variant`), table(["Code", "Meaning", "Evidence"], defs.dtcs.map((d) => h("tr", {}, cell(mono(d.sae || d.wire || "–")), cell(d.text || "–"), cell(evidence(d.status))))));
-  else if (sub === "Output tests") body = card("Output tests and routines", h("p", { class: "muted" }, "Every start is confirmed individually."), defs.routines.length ? defs.routines.map((r) => h("div", { class: "item" }, h("div", {}, r.name, " ", evidence(r.status), h("br"), h("small", { class: "muted mono" }, r.id)),
-    r.actions.map((a) => h("button", { disabled: a.blocked || locked, title: a.blocked ? "Part of flash programming, blocked" : "", onclick: () => {
-      const extra = a.fields.length ? prompt(`${a.label}: parameters as hex\n` + a.fields.map((f) => `${f.name} (${f.length ? f.length + " bit" : "variable"}${f.unit ? ", " + f.unit : ""})`).join("\n")) : "";
-      if (extra != null) confirm(r.name, `${a.label}: send ${a.request} ${extra}?`, (a.request + extra).replace(/\s/g, ""), "Send"); } }, a.label)))) : "No routines in this variant.");
-  else { const input = h("input", { class: "mono", placeholder: "22 F1 9E", "aria-label": "UDS request as hex", style: "flex:1" });
-    body = card("Raw UDS request", h("div", { class: "row" }, input, h("button", { class: "primary", disabled: mute, onclick: guard(() => { const v = input.value.replace(/\s/g, "").toUpperCase(); if (!/^([0-9A-F]{2})+$/.test(v)) throw new Error("Please enter complete hex bytes"); return /^(22|19|3E|10)/.test(v) ? uds(v) : confirm("Send writing service", v, v, "Send"); }) }, "Send")), h("p", { class: "muted small" }, "Security access and programming are blocked.")); }
-  return [h("div", { class: "tabs" }, Object.keys(groups).map((g) => h("button", { class: g === sub && "active", "aria-pressed": String(g === sub), onclick: () => { sub = g; render(); } }, g))), accessNote(["Output tests", "Coding"].includes(sub) ? "full" : "read", ["Output tests", "Coding"].includes(sub) ? "Output tests and writing are locked." : "Reading is locked."),
-    h("div", { class: "cols" }, h("div", {}, body), card("Responses", answers.length ? answers.map(answerView) : h("p", { class: "muted" }, "Nothing read yet.")))];
+  if (groups[sub]) body = card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `${groups[sub].length} identifiers`),
+    h("button", { class: "primary", id: "read-all", disabled: mute || Boolean(progress), onclick: guard(() => readAll(sub, groups[sub], read)) }, progress ? "Reading " + progress : "Read all")), readingNote(sub),
+    groups[sub].map((d) => h("div", { class: "item did" }, h("div", {}, d.name, " ", d.status !== "source_verified" && evidence(d.status), h("br"), h("small", { class: "muted mono" }, d.id)), h("div", {}, answer(read(d)), d.writable && got["2E" + d.id.slice(2)]),
+      h("div", { class: "row" }, h("button", { disabled: mute, onclick: guard(() => uds(read(d))) }, "Read"),
+        sub === "Coding" && d.writable && h("button", { class: "danger", disabled: locked, onclick: () => { const v = prompt(`New value for ${d.name} as hex`); if (v) ask("Write coding", `${d.name} (${d.id}) will be set to ${v}. ${got[read(d)]?.response ? "Value now: " + got[read(d)].response.slice(9) + "." : "The old value has not been read yet, so you could not go back."}${d.warning ? " Warning: " + d.warning : ""}`, "Write", async () => { const w = await uds("2E" + d.id.slice(2) + v, true); if (w.result !== "positive") toast(`Not written: ${w.text}`); await uds(read(d)); }, true); } }, "Write")))));
+  else if (sub === "Fault memory") { const r = got["1902FF"], clear = got["14FFFFFF"];
+    body = [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, r?.dtcs ? `${r.dtcs.length} stored, ${r.dtcs.filter((d) => d.active).length} active` : "Fault memory"), h("button", { class: "primary", disabled: mute, onclick: guard(async () => { await uds("1902FF"); render(); }) }, "Read"),
+      h("button", { class: "danger", disabled: locked, onclick: () => ask("Clear fault memory", "All entries and their environment data will be lost in the ECU.", "Clear", async () => { const c = await uds("14FFFFFF", true); toast(c.result === "positive" ? "Fault memory cleared" : `Not cleared: ${c.text || "no answer"}`); await uds("1902FF"); render(); }, true) }, "Clear")),
+      !r ? h("p", { class: "muted" }, "Not read yet.") : !r.dtcs ? h("p", {}, badge(r.text, "bad")) : [h("p", { class: "small muted" }, `Read at ${clock(r.t).slice(0, 8)}`, r.simulated && " · simulated"), r.dtcs.length ? r.dtcs.slice().sort((a, b) => b.active - a.active).map((d) => { const ask6 = ["01", "02"].map((n) => `1906${d.code.slice(2)}${n}`); return dtcView(d, [h("button", { disabled: mute, onclick: guard(async () => { for (const q of ask6) await uds(q); render(); }) }, "Conditions"), ask6.some((q) => got[q]) && h("div", { class: "small" }, "Conditions when it was set (raw, layout not decoded yet):", ask6.map((q, i) => got[q] && h("div", { class: "mono" }, `record ${i + 1}: ${got[q].result === "positive" ? got[q].response.slice(18) || "empty" : got[q].text}`)))]); }) : h("p", {}, badge("No trouble code stored", "ok"))]),
+      h("details", { class: "card" }, h("summary", {}, `All ${defs.dtcs.length} trouble codes this variant can report`), table(["Code", "Meaning"], defs.dtcs.map((d) => h("tr", {}, cell(mono(d.sae || d.wire || "–")), cell(d.text || "–", " ", d.status !== "source_verified" && evidence(d.status))))))]; }
+  else body = card(null, h("p", { class: "muted" }, "Every start is confirmed individually."), defs.routines.length ? defs.routines.map((r) => { const requests = r.actions.map((a) => clean(a.request)), last = Object.values(got).filter((x) => requests.some((q) => clean(x.request).startsWith(q))).sort((a, b) => b.t - a.t)[0];
+    return h("div", { class: "item did" }, h("div", {}, r.name, h("br"), h("small", { class: "muted mono" }, r.id)), h("div", { class: "answer" }, last ? answerView(last) : h("span", { class: "muted small" }, r.actions.every((a) => a.blocked) ? "part of flash programming, blocked" : "not started yet")),
+      h("div", { class: "row" }, r.actions.filter((a) => !a.blocked).map((a) => h("button", { disabled: locked, onclick: () => {
+        const extra = a.fields.length ? prompt(`${a.label}: parameters as hex\n` + a.fields.map((f) => `${f.name} (${f.length ? f.length + " bit" : "variable"}${f.unit ? ", " + unit(f.unit) : ""})`).join("\n")) : "";
+        if (extra != null) ask(r.name, `${a.label}: send ${a.request} ${extra}?`, "Send", async () => { await uds(a.request + extra, true); render(); }, true); } }, a.label)))); }) : "No routines in this variant.");
+  const input = h("input", { class: "mono", placeholder: "22 F1 9E", "aria-label": "UDS request as hex", style: "flex:1", value: rawText, oninput: () => { rawText = input.value; } }), rawBox = h("div", { class: "answer" }, got[clean(rawText)] && answerView(got[clean(rawText)]));
+  return [connectionNote(), accessNote(["Output tests"].includes(sub) ? "full" : mute ? "read" : "full", mute ? "Nothing can be read." : "Output tests and writing are locked."),
+    h("div", { class: "tabs" }, Object.keys(groups).map((g) => h("button", { class: g === sub && "active", onclick: () => { sub = g; render(); } }, g))), body,
+    h("details", { class: "card", open: Boolean(rawText) }, h("summary", {}, "Own request for unknown identifiers"), h("div", { class: "row", style: "margin-top:8px" }, input, h("button", { disabled: mute, onclick: guard(async () => { const v = clean(input.value); if (!/^([0-9A-F]{2})+$/.test(v)) throw new Error("Please enter complete hex bytes"); const send = async (c) => { const r = await uds(v, c); rawBox.replaceChildren(...answerView(r), ...(r.dtcs || []).map((d) => dtcView(d))); }; return /^(22|19|3E|10)/.test(v) ? send(false) : confirmSend(v, send); }) }, "Send")), rawBox, h("p", { class: "muted small" }, "Security access and programming are blocked."))];
 }
+let rawText = "";
+const confirmSend = (v, send) => ask("Send writing service", v, "Send", () => send(true), true);
 
 // Control: change something, see what the ECU makes of it, keep the observation ---------
 let base = null, filter = "", controls = [], signals = null, picked = null, watch = { run: null, first: null, last: null, busy: false, on: true };
 const queued = {}; let sending = false;
 const UNITS = { KiloMeterPerHour: "km/h", MinutInver: "rpm", NewtoMeter: "Nm", PerCent: "%", PerCentPerSecon: "%/s", KiloWatt: "kW", MilliBar: "mbar", MeterPerSeconSquar: "m/s²", Secon: "s", Liter: "l", DegreCelsi: "°C", Volt: "V", Amper: "A" };
 const unit = (u) => (u || "").replace(/^Unit_/, "").replace(/^.*$/, (x) => UNITS[x] || x);
-const pinKey = () => "pins." + state().profile;
+const pinKey = () => "pins." + state().project;
 const pins = () => JSON.parse(localStorage[pinKey()] || "null") || signals.suggested;
 // While a slider moves, only the newest value per signal is sent.
 async function setSignal(key, value) {
@@ -200,18 +262,18 @@ function messageCard(m, l, open) {
 const plain = (m) => m.signals.filter((s) => !/_(BZ|CRC)$/.test(s.name));
 async function control() {
   const run = state().loop, rev = run?.state === "running" ? run.dbc_rev : null, q = filter.toLowerCase();
-  const base0 = localStorage["base." + state().profile]; base = base0 || null;
+  const base0 = localStorage["base." + state().project]; base = base0 || null;
   signals = await api("GET", "/signals" + (rev ? `?rev=${rev}` : "")); controls = [];
   const search = h("input", { type: "search", placeholder: "Find a signal or message", "aria-label": "Find a signal or message", value: filter, onchange: () => { filter = search.value.trim(); picked = null; render(); } });
   const all = signals.messages.map((m) => [m, plain(m)]).filter(([, l]) => l.length), shown = all.map(([m, l]) => [m, m.name.toLowerCase().includes(q) ? l : l.filter((s) => s.name.toLowerCase().includes(q))]).filter(([, l]) => l.length);
   const pinned = pins().map((key) => { const [m] = all.find(([m]) => key.startsWith(m.name + ".")) || [], s = m?.signals.find((x) => `${m.name}.${x.name}` === key); return s && [m, s]; }).filter(Boolean);
-  const own = await api("GET", "/scripts"), scripts = own.some((x) => x.name === "manual") ? own : [{ name: "manual" }, ...own], chosenRun = [base, state().default_run, "manual"].find((n) => scripts.some((x) => x.name === n));
-  const source = h("select", { "aria-label": "Basis for the other signals", id: "ctrl-base", onchange: () => { base = source.value; localStorage["base." + state().profile] = base; } }, scripts.map((x) => h("option", { selected: x.name === chosenRun }, x.name)));
+  const own = (await api("GET", "/scripts")).emulation, chosenRun = [base, state().setup.emulation, "manual"].find((n) => own.some((x) => x.name === n));
+  const source = h("select", { "aria-label": "Basis for the other signals", id: "ctrl-base", onchange: () => { base = source.value; localStorage["base." + state().project] = base; } }, own.map((x) => h("option", { selected: x.name === chosenRun }, x.name)));
   const every = (on) => guard(() => sendMessages(Object.fromEntries(all.map(([m]) => [m.name, on]))));
   setTimeout(updateControls);
-  return [accessNote("full", "Signals cannot be sent."),
+  return [connectionNote(), accessNote("full", "Signals cannot be sent."),
     card(null, h("div", { class: "row" }, h("span", { id: "ctrl-state", style: "flex:1" }), source,
-      h("button", { class: "primary", id: "ctrl-start", onclick: guard(async () => { await api("POST", "/loop", { script: source.value, note: "Manual control" }); live.state = await api("GET", "/state"); render(); }) }, "Start sending"),
+      h("button", { class: "primary", id: "ctrl-start", onclick: guard(async () => { await api("POST", "/loop", { script: source.value, note: "Controlled by hand" }); live.state = await api("GET", "/state"); render(); }) }, "Start sending"),
       h("button", { class: "danger", id: "ctrl-stop", onclick: guard(() => api("DELETE", "/loop")) }, "Stop"), h("button", { onclick: noteObservation }, "Note observation")), state().tips.control && h("p", { class: "muted small", style: "margin:8px 0 0" }, state().tips.control)),
     h("div", { class: "cols control" }, h("div", {},
       !q && pinned.length > 0 && h("section", { class: "card" }, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, "Pinned signals"), h("button", { id: "ctrl-release", onclick: guard(() => api("POST", "/signals", { values: Object.fromEntries(Object.keys(state().loop?.overrides || {}).map((k) => [k, null])) })) }, "Release all")), pinned.map(([m, s]) => signalRow(m, s, true))),
@@ -240,7 +302,10 @@ async function readFaults() {
 }
 function reaction() {
   const box = $("reaction"), s = state(), active = s.loop?.state === "running"; if (!box) return;
-  if (watch.on && active && !watch.busy && Date.now() - (watch.t || 0) > 3000) readFaults();
+  const f = active && s.loop.faults, map = (l) => Object.fromEntries(l.map((d) => [d.code, d]));
+  // the diagnostic script of the run already reads the fault memory, then this page does not ask again
+  if (f && f.t !== watch.ft) { if (watch.run !== s.loop.session) { watch.first = map(f.first); watch.run = s.loop.session; watch.since = Date.now(); } watch.ft = f.t; watch.last = map(f.now); watch.error = null; watch.t = Date.now(); }
+  if (watch.on && active && !watch.busy && Date.now() - (watch.t || 0) > (f ? 5000 : 3000)) readFaults();
   const key = JSON.stringify([watch.last, watch.first, watch.error, watch.on, s.mode, active, active && s.loop.muted]); if (watch.key === key && box.childElementCount) return; watch.key = key;
   const now = watch.last || {}, first = watch.first || {}, list = Object.values(now).sort((a, b) => b.active - a.active || a.code.localeCompare(b.code));
   const change = (d) => { const f = first[d.code]; return !f ? ["new", "bad"] : f.active && !d.active ? ["no longer active", "ok"] : !f.active && d.active ? ["active again", "bad"] : null; };
@@ -263,64 +328,102 @@ function noteObservation() {
     h("div", { class: "row end" }, h("button", { onclick: () => d.close() }, "Cancel"), h("button", { class: "primary", onclick: guard(async () => { const f = await api("POST", "/findings", { topic: topic.value, statement: text.value, value: null, confidence: conf.value, source: { kind: "measurement", ref: setup } }); d.close(); toast(`Saved as ${f.id} on the Findings page`); }) }, "Save"))); d.showModal(); text.focus();
 }
 
-// Bus and DBC ----------------------------------------------------------------
-function busTable() {
-  return table(["ID", "Sender", "Data", "Cycle", "Count", "Origin"], live.messages.map((m) => h("tr", {}, cell(mono(hex(m.id, m.ext))), cell(badge(m.sender, m.sender === "emulator" ? "info" : m.sender === "diagnostics" ? "warn" : "")), cell(mono(m.data)), num(m.period_ms ? fmt(Math.round(m.period_ms)) + " ms" : "–"), num(fmt(m.count)), cell(h("small", { class: "muted" }, m.origin)))));
+// Runs: what was done, with setup, result and log ----------------------------
+const busTable = () => table(["ID", "Sender", "Data", "Cycle", "Count", "Origin"], live.messages.map((m) => h("tr", {}, cell(mono(hex(m.id, m.ext))), cell(badge(m.sender, m.sender === "emulator" ? "info" : m.sender === "diagnostics" ? "warn" : "")), cell(mono(m.data)), num(m.period_ms ? fmt(Math.round(m.period_ms)) + " ms" : "–"), num(fmt(m.count)), cell(h("small", { class: "muted" }, m.origin)))));
+function reportView(r) {
+  const list = (title, l, kind) => l.length > 0 && h("p", {}, badge(title, kind), " ", l.map((d) => `${d.sae || d.code} ${d.text || ""} (${d.active ? "active" : "stored only"})`).join(", "));
+  return [h("p", {}, badge(...(r.held ? ["on hold", "warn"] : STATES[r.state])), ` ${[r.scenario, r.script].filter(Boolean).join(" on ")}, DBC r${r.dbc_rev}, started by ${who(r.actor)} `, r.simulated && evidence("simulated")), r.error && h("p", {}, badge("error", "bad"), " ", r.error), !r.error && r.diagnostic_error && h("p", {}, badge("error", "bad"), " ", r.diagnostic_error),
+    r.not_sent?.length > 0 && h("p", {}, badge("no effect", "warn"), ` The scenario changes ${r.not_sent.join(", ")}, but the emulation script does not send it.`),
+    r.checks.length > 0 && table(["Signal", "Last sent", "Last read", "Largest deviation", "Ratio", "Result"], r.checks.map((c) => h("tr", {}, cell(c.signal, h("br"), h("small", { class: "muted mono" }, c.did)), num(fmt(c.sent)), num(fmt(c.read)), num(fmt(c.worst)), num(fmt(c.ratio)), cell(badge(c.ok ? "match" : c.text || "deviates", c.ok ? "ok" : "bad"))))),
+    r.dtcs ? [list("New trouble codes", r.dtcs.new, "bad"), list("Gone", r.dtcs.gone, "ok"), list("Remaining", r.dtcs.remaining, "warn"), !r.dtcs.new.length && !r.dtcs.remaining.length && h("p", {}, badge("No trouble code stored", "ok"))] : r.state !== "running" && h("p", { class: "muted" }, r.diagnostic ? "The fault memory gave no answer." : "The fault memory was not read, no diagnostic script was chosen.")];
 }
-async function can() {
+async function loopCharts() { const box = $("charts"), sid = state().loop?.session; if (box && sid) box.replaceChildren(...charts(await api("GET", `/sessions/${sid}/series`))); }
+// Versions before runs opened a log with every connection. Those that stayed empty are left out.
+const entries = async () => (await api("GET", "/sessions")).filter((s) => s.kind === "run" || s.counts.uds || s.counts.frames || s.readings.length);
+const logTitle = (s) => s.kind === "run" ? `Run ${s.number ?? ""}`.trim() : s.readings.length ? `Read: ${[...new Set(s.readings.map((r) => r.group))].join(", ")}` : "Work by hand";
+function logRow(s) {
+  const e = s.end, faults = e?.dtcs?.new.length, setup = s.start && [s.start.scenario, s.start.script].filter(Boolean).join(" on ");
+  const result = s.kind === "run" ? !e ? badge(s.id === state().loop?.session && state().loop.state === "running" ? "running" : "not finished", "info") : e.state === "error" ? badge("error", "bad") : faults ? badge(`${faults} new fault${faults > 1 ? "s" : ""}`, "bad") : badge(e.state === "stopped" ? "stopped" : e.dtcs ? "no new faults" : "done", e.state === "stopped" ? "" : "ok") : s.readings.some((r) => r.changed.length) ? badge("values changed", "warn") : badge(s.readings.length ? `${s.readings.reduce((n, r) => n + r.values.length, 0)} values` : `${s.counts.uds} request${s.counts.uds === 1 ? "" : "s"}`);
+  return h("div", { class: "item" }, h("div", {}, h("b", {}, logTitle(s)), " ", s.meta.note, h("br"), h("small", { class: "muted" }, [new Date(s.meta.started * 1000).toLocaleString("en-GB"), setup, fmt(s.duration_s) + " s", s.meta.simulated ? "virtual ECU" : "real ECU"].filter(Boolean).join(" · "))), result, h("button", { onclick: () => { sessionId = s.id; logOffset = 0; goto("runs"); } }, "Open"));
+}
+let logTable = "uds", logSender = "", logOffset = 0, onlyRuns = false;
+async function runs() {
+  const list = await entries(), open = list.find((s) => s.id === sessionId);
+  if (open) return runDetail(open);
+  const shown = list.filter((s) => !onlyRuns || s.kind === "run");
+  return [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `${list.filter((s) => s.kind === "run").length} runs, ${list.filter((s) => s.kind !== "run").length} by hand`), h("button", { "aria-pressed": String(onlyRuns), onclick: () => { onlyRuns = !onlyRuns; render(); } }, onlyRuns ? "Show all" : "Runs only")), shown.length ? shown.map(logRow) : h("p", { class: "muted" }, "Nothing recorded yet."))];
+}
+const readingView = (r) => card(`${r.group}, read at ${clock(r.t).slice(0, 8)}`, r.simulated && h("p", {}, evidence("simulated")), r.compared_with && h("p", {}, r.changed.length ? [badge(`${r.changed.length} changed`, "warn"), " ", r.changed.map((c) => `${c.name}: ${c.before} → ${c.now}`).join(", ")] : badge("no change since the last record", "ok")),
+  table(["Identifier", "Meaning", "Raw"], r.values.map((v) => h("tr", {}, cell(v.name, h("br"), h("small", { class: "muted mono" }, v.did)), cell(v.result === "positive" ? v.fields.map((f) => h("div", {}, v.fields.length > 1 && h("span", { class: "muted" }, f.name + ": "), `${f.value === "" ? "empty" : fmt(f.value)} ${unit(f.unit)}`)) : h("span", { class: "muted" }, v.text)), cell(mono(v.raw || "–"))))));
+async function runDetail(s) {
+  const q = new URLSearchParams({ limit: 200, offset: logOffset }); if (logTable === "frames" && logSender) q.set("sender", logSender);
+  const [rows, series] = await Promise.all([api("GET", `/sessions/${s.id}/${logTable}?${q}`), api("GET", `/sessions/${s.id}/series`)]);
+  const views = {
+    uds: () => table(["Time", "Who", "Request", "Response", "Duration", "Result"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(who(r.actor)), cell(mono(r.request)), cell(mono(r.response || "–")), num(fmt(r.ms) + " ms"), cell(r.result.fields?.map((f) => `${f.name}: ${f.label ?? fmt(f.value)} ${f.unit}`).join(", ") || r.result.dtcs?.map((d) => d.sae || d.code).join(", ") || r.result.text || r.result.result)))),
+    frames: () => table(["Time", "Sender", "ID", "Data", "Origin"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(r.sender), cell(mono(hex(r.can_id, r.ext))), cell(mono(r.data)), cell(h("small", { class: "muted" }, r.origin))))),
+    events: () => table(["Time", "Who", "Event", "Details"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(who(r.actor)), cell(r.kind), cell(h("details", {}, h("summary", {}, "Show"), h("pre", { class: "diff" }, Object.entries(r.detail).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n"))))))) };
+  const download = guard(async () => { const url = URL.createObjectURL(await api("GET", `/sessions/${s.id}/${logTable}/csv`)); h("a", { href: url, download: `${s.id}_${logTable}.csv` }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
+  const st = s.start, again = guard(async () => { await configure({ emulation: st.script, scenario: st.scenario ?? null, diagnostic: st.diagnostic ?? null }); runNote = s.meta.note; toast(st.dbc_rev === state().dbc_rev ? "Setup loaded" : `Setup loaded. The run used DBC r${st.dbc_rev}, current is r${state().dbc_rev}.`); goto("main"); });
+  const source = (label, name, text) => text && h("details", {}, h("summary", {}, `${label}: ${name}`), h("pre", { class: "diff" }, text));
+  return [card(null, h("div", { class: "row" }, h("button", { onclick: () => { sessionId = null; render(); } }, "All entries"), h("b", { style: "flex:1" }, `${logTitle(s)} `, h("span", { class: "muted small" }, s.meta.note)), st && h("button", { class: "primary", onclick: again }, "Use this setup again"))),
+    s.end && card("Result", reportView(s.end)), st && card("Setup of this run", source("Scenario", st.scenario, st.scenario_source), source("Emulation script", st.script, st.source), source("Diagnostic script", st.diagnostic, st.diagnostic_source), h("p", { class: "small muted" }, `DBC revision ${st.dbc_rev} · scripts as they were at the start of the run`)),
+    s.readings.map(readingView), h("div", {}, charts(series)),
+    card("Log", h("div", { class: "tabs" }, Object.entries({ uds: "Diagnostics", frames: "CAN frames", events: "Events" }).map(([k, l]) => h("button", { class: k === logTable && "active", onclick: () => { logTable = k; logOffset = 0; render(); } }, `${l} (${fmt(s.counts[k])})`)),
+      logTable === "frames" && h("select", { "aria-label": "Sender", onchange: (e) => { logSender = e.target.value; logOffset = 0; render(); } }, h("option", { value: "" }, "All senders"), Object.keys(s.senders).map((x) => h("option", { selected: x === logSender }, x))), h("button", { onclick: download }, "As CSV")),
+      views[logTable](), h("div", { class: "row end" }, h("button", { disabled: !logOffset, onclick: () => { logOffset -= 200; render(); } }, "Back"), h("button", { disabled: rows.length < 200, onclick: () => { logOffset += 200; render(); } }, "Next")))];
+}
+
+// Project: everything a run is built from -------------------------------------
+let part = "Setup", scriptKind = "emulation";
+const KIND = { emulation: ["Emulation", "Sends the messages of the vehicle, each at its own cycle time."], scenario: ["Scenario", "Changes signals over time on top of the emulation, for example a speed ramp."], diagnostic: ["Diagnostics", "Asks the ECU during a run, for example for faults every 3 seconds."] };
+async function project() {
+  const parts = { Setup: projectSetup, DBC: dbcPage, Scripts: scriptPage, Findings: findings };
+  return [h("div", { class: "tabs" }, Object.keys(parts).map((p) => h("button", { class: p === part && "active", onclick: () => { part = p; render(); } }, p))), ...await parts[part]()];
+}
+async function projectSetup() {
+  ports = await api("GET", "/ports");
+  const s = state(), running = s.loop?.state === "running", fictional = s.fictional.includes(s.profile), field = (label, ...c) => h("div", { class: "field" }, h("span", { class: "muted" }, label), h("div", {}, ...c));
+  const open = (id) => step("connect", async () => { await connect(id, null, "full", false); got = {}; readings = {}; })();
+  const create = () => { const d = $("dialog"), name = h("input", { placeholder: "For example: eSound left side" }), ecu = h("select", {}, Object.entries(s.profiles).map(([id, n]) => h("option", { value: id, selected: id === s.profile }, n)));
+    d.replaceChildren(h("h2", {}, "New project"), h("label", {}, "Name", name), h("label", {}, "ECU definitions", ecu), h("p", { class: "small muted" }, "The project starts with the DBC and scripts of this ECU. Runs, findings and changes stay separate from other projects."), h("div", { class: "row end" }, h("button", { onclick: () => d.close() }, "Cancel"), h("button", { class: "primary", onclick: guard(async () => { const p = await api("POST", "/projects", { name: name.value, profile: ecu.value }); d.close(); open(p.id); }) }, "Create"))); d.showModal(); name.focus(); };
+  return [card("Project", field("Open project", h("div", { class: "row" }, pick("Project", Object.entries(s.projects).map(([id, p]) => [id, p.name]), s.project, open, { disabled: running }), h("button", { onclick: create, disabled: running }, "New project"))),
+      field("ECU definitions", s.ecu_name, h("br"), h("small", { class: "muted" }, `${defs.dids.length} identifiers, ${defs.dtcs.length} trouble codes, ${defs.routines.length} output tests`)), field("Variant", variantPick())),
+    card("Interface", field("Connected", s.simulated ? "Virtual ECU" : s.adapter, " ", badge(ACCESS[s.mode][0])), s.adapter_error && h("p", {}, badge(s.adapter_error, "bad")),
+      field("Use", h("div", { class: "row" }, h("button", { disabled: running || Boolean(busy) || s.simulated, onclick: step("connect", () => connect(s.project, null, "full")) }, "Virtual ECU"), !fictional && ports.map((p) => h("button", { class: p.can && s.simulated && "primary", disabled: running || Boolean(busy) || p.port === s.port, onclick: () => connectReal(p.port) }, `${p.text} (${p.port})`)))),
+      fictional ? h("p", { class: "small muted" }, "This ECU is fictional, so it cannot be used on a real bus.") : !ports.some((p) => p.can) && h("p", { class: "small muted" }, "No CANable found. Plug it in and open this page again."),
+      field("Access", accessSwitch(), h("small", { class: "muted" }, ACCESS[s.mode][1])), h("p", { class: "small muted" }, "A real bus always starts with listening. The project remembers the interface but never connects by itself.")),
+    card("Files", field("Project folder", mono(s.folder)), field("ECU definitions", mono(s.profile_folder)), h("p", { class: "small muted" }, "The project folder holds dbc, scripts, sessions (one log file per entry), findings and readings."))];
+}
+async function scriptPage() {
+  scripts = await api("GET", "/scripts");
+  const list = scripts[scriptKind]; script = list.some((x) => x.name === script) ? script : list.some((x) => x.name === state().setup[scriptKind]) ? state().setup[scriptKind] : list[0]?.name;
+  const now = list.find((x) => x.name === script), source = h("textarea", { "aria-label": "Script", spellcheck: "false", readonly: now?.builtin }); source.value = now?.source || "";
+  const path = (n) => `/scripts/${scriptKind}/${n}`, copy = () => { const n = prompt("Name of the new script (a-z, 0-9, _)"); if (n) guard(async () => { await api("PUT", path(n), { source: source.value }); script = n; render(); })(); };
+  return [card(null, h("div", { class: "row choice" }, Object.entries(KIND).map(([k, [label]]) => h("button", { class: k === scriptKind && "active", "aria-pressed": String(k === scriptKind), onclick: () => { scriptKind = k; script = null; render(); } }, label))), h("p", { class: "muted" }, KIND[scriptKind][1]),
+    list.length ? [h("div", { class: "row", style: "margin-bottom:8px" }, pick("Script", list.map((x) => [x.name, x.name]), script, (v) => { script = v; render(); }), h("button", { class: "primary", disabled: now?.builtin, onclick: guard(async () => { await api("PUT", path(script), { source: source.value }); toast("Saved, the old version is kept"); }) }, "Save"), h("button", { onclick: copy }, "Save as copy"), h("button", { disabled: state().setup[scriptKind] === script, onclick: guard(async () => { await configure({ [scriptKind]: script }); toast(`The next run uses ${script}`); render(); }) }, "Use in next run")), now?.builtin && h("p", { class: "small muted" }, "Generated from the DBC, cannot be edited.") , source] : h("p", { class: "muted" }, "No script of this kind yet."))];
+}
+async function dbcPage() {
   const d = await api("GET", "/dbc"), head = d.history.at(-1).rev;
   dbcRev = Math.min(dbcRev || head, head);
   const chosen = await api("GET", "/dbc/" + dbcRev);
   const text = h("textarea", { "aria-label": "DBC text", spellcheck: "false" }); text.value = chosen.text;
   const message = h("input", { placeholder: "What changes and why?", "aria-label": "Reason", style: "flex:1" });
-  return [card("Messages on the bus", h("div", { id: "bus" }, live.messages.length ? busTable() : h("p", { class: "muted" }, "No messages in this connection yet."))),
-    h("div", { class: "cols" }, card(`DBC revision ${dbcRev}`, chosen.diff && h("details", {}, h("summary", {}, "Change to predecessor"), diffView(chosen.diff)), text,
-      h("div", { class: "row", style: "margin-top:8px" }, message, h("button", { class: "primary", onclick: guard(async () => { const r = await api("POST", "/dbc", { text: text.value, message: message.value, base: head }); dbcRev = r.rev; toast(`Revision ${r.rev} saved`); render(); }) }, "Save as new revision"))),
+  return [h("div", { class: "cols" }, card(`DBC revision ${dbcRev}`, chosen.diff && h("details", {}, h("summary", {}, "Change to predecessor"), diffView(chosen.diff)), text,
+      h("div", { class: "row", style: "margin-top:8px" }, message, h("button", { class: "primary", onclick: guard(async () => { const r = await api("POST", "/dbc", { text: text.value, message: message.value, base: head }); dbcRev = r.rev; toast(`Revision ${r.rev} saved`); await reload(); }) }, "Save as new revision"))),
     card("History", d.history.slice().reverse().map((r) => h("div", { class: "item" }, h("div", {}, h("b", {}, "r" + r.rev), " ", r.message, h("br"), h("small", { class: "muted" }, `${who(r.author)} · ${new Date(r.t * 1000).toLocaleString("en-GB")}`)),
-      h("button", { onclick: () => { dbcRev = r.rev; render(); } }, "View"), r.rev !== head && h("button", { onclick: guard(async () => { const n = await api("POST", `/dbc/${r.rev}/restore`); dbcRev = n.rev; toast(`r${r.rev} is current again, as r${n.rev}`); render(); }) }, "Restore")))))];
+      h("button", { onclick: () => { dbcRev = r.rev; render(); } }, "View"), r.rev !== head && h("button", { onclick: guard(async () => { const n = await api("POST", `/dbc/${r.rev}/restore`); dbcRev = n.rev; toast(`r${r.rev} is current again, as r${n.rev}`); await reload(); }) }, "Restore")))))];
 }
 const diffView = (t) => h("pre", { class: "diff" }, t.split("\n").map((l) => h("div", { class: l[0] === "+" ? "add" : l[0] === "-" ? "del" : "" }, l)));
-
-// Loop -----------------------------------------------------------------------
-function topology(s, running) {
-  const box = (x, y, w, t, sub, on, color = "#0f6cbd") => h("g", {}, h("rect", { x, y, width: w, height: 64, rx: 10, fill: on ? "#e8f1fb" : "#fff", stroke: on ? color : "#c5ccd6", "stroke-width": on ? 2 : 1.2 }), h("text", { x: x + w / 2, y: y + 28, "text-anchor": "middle", class: "h" }, t), h("text", { x: x + w / 2, y: y + 48, "text-anchor": "middle", class: "s" }, sub));
-  const wire = (d, on, dash) => h("path", { d, fill: "none", stroke: on ? "#0f6cbd" : "#aab3bf", "stroke-width": on ? 2.5 : 1.5, "stroke-dasharray": dash && "5 5" });
-  const pending = s.approvals.some((a) => a.state === "pending");
-  return h("svg", { class: "topo", viewBox: "0 0 760 330", role: "img", "aria-label": "ECU on the CAN bus with vehicle emulator and diagnostic agent, both adapted by the AI" },
-    wire("M380 74V120", true), wire("M170 130V170", running), wire("M590 130V170", true), wire("M170 234V262H270", false, true), wire("M590 234V262H490", false, true),
-    box(270, 10, 220, "ECU", s.simulated ? "virtual" : s.profile_name.slice(0, 28), true),
-    h("line", { x1: 60, x2: 700, y1: 121, y2: 121, stroke: "#0f6cbd", "stroke-width": 4 }), h("line", { x1: 60, x2: 700, y1: 129, y2: 129, stroke: "#e8590c", "stroke-width": 4 }), h("text", { x: 700, y: 110, "text-anchor": "end", class: "s" }, s.adapter),
-    box(50, 170, 240, "Vehicle emulator", running ? s.loop.script : "waiting", running), box(470, 170, 240, "Diagnostic agent", pending ? "waiting for approval" : running ? "reading back" : "ready", running || pending),
-    box(270, 254, 220, "AI agent", `DBC r${s.dbc_rev} and scripts`, s.loop?.actor.startsWith("agent") && running));
-}
-function reportView(r) {
-  if (!r) return h("p", { class: "muted" }, "No run in this connection yet.");
-  const names = { running: ["running", "info"], done: ["done", "ok"], error: ["error", "bad"], stopped: ["stopped", "warn"] };
-  const list = (title, l, kind) => l.length > 0 && h("p", {}, badge(title, kind), " ", l.map((d) => `${d.sae || d.code} ${d.text || ""} (${d.active ? "active" : "stored only"})`).join(", "));
-  return [h("p", {}, badge(...names[r.state]), ` ${r.script} with DBC r${r.dbc_rev}, started by ${who(r.actor)} `, r.simulated && evidence("simulated")), r.state === "running" && r.duration_s && h("progress", { value: r.progress, max: 1 }), r.error && h("p", {}, r.error),
-    table(["Signal", "Sent", "Read", "Largest deviation", "Ratio", "Result"], r.checks.map((c) => h("tr", {}, cell(c.signal, h("br"), h("small", { class: "muted mono" }, "DID " + c.did)), num(fmt(c.sent)), num(fmt(c.read)), num(fmt(c.worst)), num(fmt(c.ratio)), cell(badge(c.ok ? "match" : c.text || "deviates", c.ok ? "ok" : "bad"))))),
-    r.dtcs && [list("New trouble codes", r.dtcs.new, "bad"), list("Gone", r.dtcs.gone, "ok"), list("Remaining", r.dtcs.remaining, "warn"), !r.dtcs.new.length && !r.dtcs.remaining.length && h("p", {}, badge("No trouble code stored", "ok"))]];
-}
-async function loop() {
-  const scripts = await api("GET", "/scripts"), s = state(), running = s.loop?.state === "running";
-  script = scripts.some((x) => x.name === script) ? script : scripts[0]?.name;
-  const source = h("textarea", { "aria-label": "Run script", spellcheck: "false" }); source.value = scripts.find((x) => x.name === script)?.source || "";
-  const save = () => api("PUT", "/scripts/" + script, { source: source.value });
-  return [accessNote("full", "Runs cannot send."), card(null, h("div", { id: "topo" }, topology(s, running))),
-    card(null, h("div", { class: "row" }, h("select", { "aria-label": "Choose run script", onchange: (e) => { script = e.target.value; render(); } }, scripts.map((x) => h("option", { selected: x.name === script }, x.name))),
-      h("button", { class: "primary", disabled: state().mode !== "full", onclick: guard(async () => { await save(); await api("POST", "/loop", { script }); toast("Run started"); }) }, "Start run"), h("button", { onclick: guard(() => api("DELETE", "/loop")) }, "Stop"),
-      h("button", { onclick: () => { const n = prompt("Name of the new script (a-z, 0-9, _)"); if (n) guard(async () => { await api("PUT", "/scripts/" + n, { source: source.value }); script = n; render(); })(); } }, "Create copy"))),
-    h("div", { class: "cols" }, h("div", {}, card("Result", h("div", { id: "report" }, reportView(s.loop))), h("div", { id: "charts" })),
-      card("Run script", source, h("div", { class: "row", style: "margin-top:8px" }, h("button", { onclick: guard(async () => { await save(); toast("Script saved"); }) }, "Save"))))];
-}
-async function loopCharts() { const box = $("charts"), sid = state().loop?.session; if (box && sid) box.replaceChildren(...charts(await api("GET", `/sessions/${sid}/series`))); }
 
 // Chart: one plot per signal, sent and read via UDS on the same axis
 const LINES = { sent: "#0f6cbd", uds: "#e8590c" }, LABEL = { sent: "sent", uds: "read via UDS" };
 function charts(series) {
   const by = {};
   for (const [k, pts] of Object.entries(series)) { const [n, src] = k.split(" · "); (by[n] ??= {})[src] = pts; }
-  return Object.entries(by).filter(([n]) => !/_(BZ|CRC)$/.test(n)).map(([n, s]) => chart(n, s));
+  const all = Object.entries(by).filter(([n]) => !/_(BZ|CRC)$/.test(n));
+  // A constant signal without readback says nothing as a picture, its value fits into one line.
+  const flat = all.filter(([, s]) => Object.keys(s).length === 1 && Object.values(s)[0].every((p) => p[1] === Object.values(s)[0][0][1]));
+  return [...all.filter((x) => !flat.includes(x)).map(([n, s]) => chart(n, s)), flat.length && h("details", { class: "card" }, h("summary", {}, `${flat.length} signals stayed constant`), table(["Signal", "Value"], flat.map(([n, s]) => h("tr", {}, cell(n), num(fmt(Object.values(s)[0][0][1]))))))].filter(Boolean);
 }
 function chart(name, series) {
   const holder = h("div", { class: "chart" });
@@ -345,27 +448,6 @@ function plot(name, series, W) {
   return [svg, tip];
 }
 
-// Sessions -------------------------------------------------------------------
-let logTable = "uds", logSender = "", logOffset = 0;
-async function sessions() {
-  const list = await api("GET", "/sessions");
-  if (sessionId && list.some((s) => s.id === sessionId)) return sessionDetail(list.find((s) => s.id === sessionId));
-  return [card("Recorded sessions", h("button", { onclick: guard(async () => { await api("POST", "/sessions", { note: prompt("Note for the new session") || "" }); render(); }) }, "Start new session"),
-    table(["Start", "Note", "Duration", "Frames", "UDS", "Senders", ""], list.map((s) => h("tr", {}, cell(new Date(s.meta.started * 1000).toLocaleString("en-GB"), " ", s.id === state().session && badge("active", "ok"), h("br"), h("small", { class: "muted" }, `${s.meta.adapter} · DBC r${s.meta.dbc_rev}`)), cell(s.meta.note || "–"), num(fmt(s.duration_s) + " s"), num(fmt(s.counts.frames)), num(fmt(s.counts.uds)), cell(Object.entries(s.senders).map(([k, v]) => `${k}: ${fmt(v)}`).join(", ") || "–"), cell(h("button", { onclick: () => { sessionId = s.id; logOffset = 0; render(); } }, "Open"))))))];
-}
-async function sessionDetail(s) {
-  const q = new URLSearchParams({ limit: 200, offset: logOffset }); if (logTable === "frames" && logSender) q.set("sender", logSender);
-  const [rows, series] = await Promise.all([api("GET", `/sessions/${s.id}/${logTable}?${q}`), api("GET", `/sessions/${s.id}/series`)]);
-  const views = {
-    uds: () => table(["Time", "Who", "Request", "Response", "Duration", "Result"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(who(r.actor)), cell(mono(r.request)), cell(mono(r.response || "–")), num(fmt(r.ms) + " ms"), cell(r.result.fields?.map((f) => `${f.name}: ${f.label ?? fmt(f.value)} ${f.unit}`).join(", ") || r.result.dtcs?.map((d) => d.sae || d.code).join(", ") || r.result.text || r.result.result)))),
-    frames: () => table(["Time", "Sender", "ID", "Data", "Origin"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(r.sender), cell(mono(hex(r.can_id, r.ext))), cell(mono(r.data)), cell(h("small", { class: "muted" }, r.origin))))),
-    events: () => table(["Time", "Who", "Event", "Details"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(who(r.actor)), cell(r.kind), cell(h("details", {}, h("summary", {}, "Show"), h("pre", { class: "diff" }, Object.entries(r.detail).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n"))))))) };
-  const download = guard(async () => { const url = URL.createObjectURL(await api("GET", `/sessions/${s.id}/${logTable}/csv`)); h("a", { href: url, download: `${s.id}_${logTable}.csv` }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
-  return [card(null, h("div", { class: "row" }, h("button", { onclick: () => { sessionId = null; render(); } }, "All sessions"), h("b", {}, s.id), h("span", { class: "muted" }, s.meta.note))), h("div", {}, charts(series)),
-    card(null, h("div", { class: "tabs" }, Object.entries({ uds: "Diagnostics", frames: "CAN frames", events: "Events" }).map(([k, l]) => h("button", { class: k === logTable && "active", onclick: () => { logTable = k; logOffset = 0; render(); } }, l)),
-      logTable === "frames" && h("select", { "aria-label": "Sender", onchange: (e) => { logSender = e.target.value; logOffset = 0; render(); } }, h("option", { value: "" }, "All senders"), Object.keys(s.senders).map((x) => h("option", { selected: x === logSender }, x))), h("button", { onclick: download }, "As CSV")),
-      views[logTable](), h("div", { class: "row end" }, h("button", { disabled: !logOffset, onclick: () => { logOffset -= 200; render(); } }, "Back"), h("button", { disabled: rows.length < 200, onclick: () => { logOffset += 200; render(); } }, "Next")))];
-}
 // Findings -------------------------------------------------------------------
 const KINDS = { file: "File", can_log: "CAN log", measurement: "Measurement", web: "Web", dbc: "DBC", inference: "Inference", person: "Person" };
 const CONF = { high: "ok", medium: "info", low: "warn" }, FSTATE = { open: "", confirmed: "ok", refuted: "bad" };
@@ -392,13 +474,14 @@ function addFinding() {
 }
 
 // Frame ---------------------------------------------------------------------
-const VIEWS = { start: ["Start", start, "M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6"], diagnostics: ["Diagnostics", diagnostics, "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0"], control: ["Control", control, "M5 4v9M5 17v3M12 4v3M12 11v9M19 4v11M19 19v1M3 15h4M10 9h4M17 17h4"], can: ["Bus", can, "M3 12h4l3-8 4 16 3-8h4"], loop: ["Loop", loop, "M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"], sessions: ["Sessions", sessions, "M12 7v5l3 2M4 5v4h4M4.5 9A8 8 0 1 1 4 13"], findings: ["Findings", findings, "M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.500 1 2.500h6c0-1 .3-1.800 1-2.500A6 6 0 0 0 12 3"] };
+const VIEWS = { main: ["Main", main, "M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"], diagnostics: ["Diagnostics", diagnostics, "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0"], control: ["Control", control, "M5 4v9M5 17v3M12 4v3M12 11v9M19 4v11M19 19v1M3 15h4M10 9h4M17 17h4"], runs: ["Runs", runs, "M12 7v5l3 2M4 5v4h4M4.500 9A8 8 0 1 1 4 13"], project: ["Project", project, "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"] };
+if (!VIEWS[view]) view = "main";
 let turn = 0;
 async function render() {
   const mine = ++turn; sessionStorage.view = view;
   $("title").textContent = VIEWS[view][0]; watch.key = null;
-  $("nav").replaceChildren(...Object.entries(VIEWS).map(([k, [label, , icon]]) => h("button", { class: `nav-item ${k === view ? "active" : ""}`, "aria-current": k === view && "page", onclick: () => { view = k; $("content").scrollTop = 0; render(); } }, h("span", { class: "nav-icon" }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: icon }))), label)));
-  try { const out = await VIEWS[view][1](); if (mine === turn) { $("content").replaceChildren(h("div", { id: "approvals" }), ...out.flat(9).filter(Boolean)); header(true); if (view === "loop") await loopCharts(); } } catch (e) { toast(e.message); }
+  $("nav").replaceChildren(...Object.entries(VIEWS).map(([k, [label, , icon]]) => h("button", { class: `nav-item ${k === view ? "active" : ""}`, "aria-current": k === view && "page", onclick: () => { if (k === "runs") sessionId = null; goto(k); } }, h("span", { class: "nav-icon" }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: icon }))), label)));
+  try { const out = await VIEWS[view][1](); if (mine === turn) { $("content").replaceChildren(h("div", { id: "approvals" }), ...out.flat(9).filter(Boolean)); header(true); } } catch (e) { toast(e.message); }
 }
 let approvalKey = "";
 function header(force) {
@@ -410,22 +493,20 @@ function header(force) {
   const open = s.approvals.filter((a) => a.state === "pending"), key = JSON.stringify(open);
   if (force || key !== approvalKey) { approvalKey = key;
     $("approvals")?.replaceChildren(...open.map((a) => h("section", { class: "card approval" }, h("div", { class: "row" }, h("div", { style: "flex:1" }, h("b", {}, `${who(a.actor)} wants to write: `), mono(a.request), h("br"), h("span", { class: "muted" }, a.reason || "No reason given")),
-      h("button", { onclick: guard(() => api("POST", "/approvals/" + a.id, { approve: false })) }, "Deny"), h("button", { class: "primary", onclick: guard(async () => { const r = await api("POST", "/approvals/" + a.id, { approve: true }); if (r.result) { answers.unshift(r.result); render(); } else toast("The request has expired"); }) }, "Approve"))))); }
+      h("button", { onclick: guard(() => api("POST", "/approvals/" + a.id, { approve: false })) }, "Deny"), h("button", { class: "primary", onclick: guard(async () => { const r = await api("POST", "/approvals/" + a.id, { approve: true }); if (r.result) { got[clean(r.result.request)] = r.result; render(); } else toast("The request has expired"); }) }, "Approve"))))); }
 }
 async function reload() { live = { state: await api("GET", "/state"), messages: (await api("GET", "/bus")).messages }; defs = await api("GET", "/profile"); await render(); }
+let offline = false;
 function connectLive() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/live`);
   ws.onopen = () => ws.send(TOKEN);
   ws.onmessage = (e) => {
     live = JSON.parse(e.data); header();
     if (view === "control") updateControls();
-    if (view === "can" && $("bus") && live.messages.length) $("bus").replaceChildren(busTable());
-    const s = state(), key = JSON.stringify(s.loop);
-    if (view === "loop" && $("report") && key !== lastLoop) { const ended = lastLoop && s.loop?.state !== "running"; $("report").replaceChildren(...[reportView(s.loop)].flat(9).filter(Boolean)); $("topo").replaceChildren(topology(s, s.loop?.state === "running")); if (ended) loopCharts().catch((x) => toast(x.message)); }
-    lastLoop = key;
+    if (view === "main") { updateMain(); if (busOpen && $("bus") && live.messages.length) $("bus").replaceChildren(busTable()); }
   };
   ws.onclose = () => { $("subtitle").textContent = "No connection to the local service, retrying …"; setTimeout(connectLive, 2000); };
+  let first = true; ws.addEventListener("message", () => { if (first && offline) reload().catch((e) => toast(e.message)); first = offline = false; }); ws.addEventListener("close", () => { offline = true; });
 }
-$("connect").addEventListener("click", () => { view = "start"; $("content").scrollTop = 0; render(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch((e) => console.warn("No offline cache:", e.message));
 reload().then(connectLive).catch((e) => { $("subtitle").textContent = "Not connected"; $("content").replaceChildren(card("Access missing", h("p", {}, e.message))); });

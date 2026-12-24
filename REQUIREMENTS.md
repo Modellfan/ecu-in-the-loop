@@ -13,15 +13,19 @@ or fully testable without it). All wishes come from the owner, the wording and c
 | REQ-006 | The sender and origin of every message are traceable. | Log and live view name sender, script, DBC revision and manual signals | implemented |
 | REQ-007 | The DBC is revised with a reason and can be restored. | Each revision has author, reason, diff; restoring creates a new revision | implemented |
 | REQ-008 | A run compares sent signals with UDS readback and trouble codes before and after. | Report names deviation, ratio, new and vanished codes; chart shows both lines | implemented |
-| REQ-009 | Sessions are stored, shown, filtered and exported. | Reopened session shows all frames, UDS and events; CSV export | implemented |
+| REQ-009 | Runs and work by hand are stored, shown, filtered and exported. | Connecting alone leaves no entry; a reopened entry shows all frames, UDS and events; CSV export | implemented |
 | REQ-010 | Agents can use all functions through an interface, with approval for writing. | MCP tools cover the pages; writing request waits for the human | implemented |
 | REQ-011 | Findings are logged with source, confidence, author and time. Contradictions are visible. | Entry without source is refused; two values on one topic are marked until one is refuted | implemented |
 | REQ-012 | If the user interface disappears, manual signals go to idle values. | Test closes the last connection and sees idle values | implemented |
 | REQ-013 | The understood network emulation can be exported to run on a microcontroller in the vehicle conversion. | Open, see Q-002 and Q-005 | draft |
 | REQ-014 | CAN logs of a vehicle can be imported, played back and compared with the DBC. | Open: formats, which bus, which messages to leave out | draft |
 | REQ-015 | Existing DBC files and web sources can serve as references for signals. | Findings name them as source (done); comparison view open | draft |
-| REQ-017 | First contact with an ECU is guided and cannot write. | Start page shows the next step; order is listen, identify, fault memory; other services are refused below the user interface; silence ends the attempt after one request | implemented, no hardware test |
+| REQ-017 | First contact with an ECU is guided and cannot write. | First contact on the Main page shows the next step; order is listen, identify, fault memory; other services are refused below the user interface; silence ends the attempt after one request | implemented, no hardware test |
 | REQ-018 | The user sees what the connection allows before clicking. | Locked functions are greyed out with the reason and a way to unlock them | implemented |
 | REQ-019 | Changing something and seeing the reaction of the ECU happen on one page. | Control shows the fault memory next to the signals, marks changes and names the missing message; single messages can be switched off; an observation is saved with the setup it was made with | implemented |
-| REQ-020 | Knowledge from outside helps at the step where it is needed. | A profile can name expected messages, tips and warnings per identifier; Start and Control show them | implemented |
+| REQ-020 | Knowledge from outside helps at the step where it is needed. | A profile can name expected messages, tips and warnings per identifier; First contact and Control show them | implemented |
+| REQ-021 | A project holds definitions, interface, DBC, scripts, findings and logs. | Two projects with the same ECU do not influence each other; setup survives a restart; a real bus is never opened without a click | implemented |
+| REQ-022 | A run combines emulation, scenario and diagnostic script and can be held. | Hand wins over scenario, scenario over emulation; on hold values stand still and messages keep running | implemented |
+| REQ-023 | A diagnostic script works during the run and cannot write unnoticed. | Undeclared or blocked writing requests are refused; declared ones need the human before each run | implemented |
+| REQ-024 | Values read in one go are documented with their meaning. | Read all stores name, value, unit and raw bytes and names changes since the last record of the same variant | implemented |
 | REQ-016 | The repository contains no manufacturer data. | Check blocks forbidden folders, types, archives, object names and VINs in the whole history | verified by tests |

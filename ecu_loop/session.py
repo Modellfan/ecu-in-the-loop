@@ -1,4 +1,4 @@
-"""One session = one SQLite file with raw frames, UDS traffic, signals and events."""
+"""One log = one SQLite file with raw frames, UDS traffic, signals and events. A log belongs to a run or to work by hand."""
 import csv
 import io
 import json
@@ -23,26 +23,41 @@ COLUMNS = {"frames": "t,dir,sender,origin,can_id,ext,data", "uds": "t,actor,requ
            "events": "t,actor,kind,detail", "samples": "t,source,name,value"}
 
 
+_reserved = set()  # paths of logs that have an ID but no file yet
+
+
 class Session:
-    """Writes from its own thread so that the bus cycle never waits for the disk."""
+    """Writes from its own thread so that the bus cycle never waits for the disk. The file appears with the first entry."""
 
     def __init__(self, folder, meta):
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         self.t0 = time.time()
         base = datetime.fromtimestamp(self.t0).strftime("%Y%m%d-%H%M%S")
-        self.id = next(i for i in (base, *(f"{base}-{k}" for k in range(2, 100))) if not (folder / f"{i}.sqlite").exists())
+        self.id = next(i for i in (base, *(f"{base}-{k}" for k in range(2, 100))) if not (folder / f"{i}.sqlite").exists() and folder / f"{i}.sqlite" not in _reserved)
         self.path = folder / f"{self.id}.sqlite"
+        _reserved.add(self.path)
+        self.meta = meta
         self._queue = queue.Queue()
+        self._lock, self._thread = threading.Lock(), None
+
+    def _create(self):
         db = sqlite3.connect(self.path)
         with db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
             db.executemany("INSERT INTO meta VALUES(?,?)", [(k, json.dumps(v, ensure_ascii=False)) for k, v in
-                                                            (meta | {"started": self.t0}).items()])
+                                                            (self.meta | {"started": time.time()}).items()])
         db.close()
         self._thread = threading.Thread(target=self._write, daemon=True)
         self._thread.start()
+
+    def _put(self, item):
+        if not self._thread:
+            with self._lock:
+                if not self._thread:
+                    self._create()
+        self._queue.put(item)
 
     def _write(self):
         db = sqlite3.connect(self.path)
@@ -67,24 +82,30 @@ class Session:
         db.close()
 
     def frame(self, t, direction, sender, origin, can_id, ext, data):
-        self._queue.put(("frames", (t, direction, sender, origin, can_id, int(ext), bytes(data))))
+        if direction == "rx" and not self._thread:
+            return  # an ECU that talks on its own does not open a log, somebody has to do something first
+        self._put(("frames", (t, direction, sender, origin, can_id, int(ext), bytes(data))))
 
     def uds(self, t, actor, request, response, ms, result):
-        self._queue.put(("uds", (t, actor, request, response, ms, json.dumps(result, ensure_ascii=False))))
+        self._put(("uds", (t, actor, request, response, ms, json.dumps(result, ensure_ascii=False))))
 
     def event(self, actor, kind, /, **detail):
-        self._queue.put(("events", (time.time(), actor, kind, json.dumps(detail, ensure_ascii=False))))
+        self._put(("events", (time.time(), actor, kind, json.dumps(detail, ensure_ascii=False))))
 
     def sample(self, source, name, value, t=None):
-        self._queue.put(("samples", (t or time.time(), source, name, float(value))))
+        self._put(("samples", (t or time.time(), source, name, float(value))))
 
     def flush(self):
+        if not self._thread:
+            return
         done = threading.Event()
         self._queue.put(done)
         done.wait(5)
 
     def close(self):
-        self.event("system", "session_end")
+        _reserved.discard(self.path)
+        if not self._thread:
+            return
         self._queue.put(None)
         self._thread.join(5)
 
@@ -104,6 +125,14 @@ class SessionStore:
         db.execute("PRAGMA query_only=1")
         return db
 
+    def next_number(self):
+        """Runs of a project are numbered 1, 2, 3 …"""
+        path = self.folder / "last_run.txt"
+        number = int(path.read_text()) + 1 if path.exists() else 1
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(number))
+        return number
+
     def list(self):
         return [self.info(p.stem) for p in sorted(self.folder.glob("*.sqlite"), reverse=True)]
 
@@ -114,7 +143,11 @@ class SessionStore:
             counts = {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in COLUMNS}
             end = db.execute("SELECT MAX(t) FROM (SELECT MAX(t) t FROM frames UNION SELECT MAX(t) FROM events)").fetchone()[0]
             senders = {r[0]: r[1] for r in db.execute("SELECT sender, COUNT(*) FROM frames GROUP BY sender")}
-            return {"id": session_id, "meta": meta, "counts": counts, "senders": senders,
+            events = {k: json.loads(d) for k, d in db.execute("SELECT kind, detail FROM events WHERE kind IN ('run_start','run_end') ORDER BY n")}
+            readings = [json.loads(d) for (d,) in db.execute("SELECT detail FROM events WHERE kind='reading' ORDER BY n")]
+            by_hand = db.execute("SELECT COUNT(*) FROM uds WHERE actor='human'").fetchone()[0]
+            return {"id": session_id, "kind": "run" if "run_start" in events else "hand", "number": meta.get("number"), "start": events.get("run_start"),
+                    "end": events.get("run_end"), "readings": readings, "by_hand": by_hand, "meta": meta, "counts": counts, "senders": senders,
                     "duration_s": round((end or meta["started"]) - meta["started"], 1)}
         finally:
             db.close()

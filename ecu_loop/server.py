@@ -1,10 +1,12 @@
 """Local interface for the user interface and AI agents. Both use the same endpoints.
 
 Two tokens separate the roles: the human token only appears in the browser link. The agent token
-is stored in private/agent.json and can neither approve requests nor enable transmitting.
+is stored in private/agent.json and can neither approve requests nor enable transmitting. Of earlier
+human tokens only hashes are kept, so that open browser tabs survive a restart.
 """
 import argparse
 import asyncio
+import hashlib
 import json
 import secrets
 import socket
@@ -34,6 +36,7 @@ class Connect(BaseModel):
     port: str | None = None
     bitrate: int | None = None
     mode: str | None = None
+    remember: bool = True
 
 
 class Bench(BaseModel):
@@ -51,12 +54,31 @@ class Commit(BaseModel):
     base: int
 
 
+class Setup(BaseModel):
+    emulation: str | None = None
+    scenario: str | None = None
+    diagnostic: str | None = None
+
+
+class Project(BaseModel):
+    name: str
+    profile: str
+
+
+class Reading(BaseModel):
+    group: str
+    since: float = 0.0
+
+
 class Script(BaseModel):
     source: str
 
 
 class Start(BaseModel):
     script: str
+    scenario: str | None = None
+    diagnostic: str | None = "standard"
+    confirmed: bool = False
     dbc_rev: int | None = None
     note: str = ""
 
@@ -92,7 +114,12 @@ class Note(BaseModel):
     note: str = ""
 
 
-def create(app, human_token, agent_token):
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create(app, human_token, agent_token, earlier=()):
+    """`earlier`: hashes of human tokens from previous starts."""
     @asynccontextmanager
     async def life(_):
         yield
@@ -101,7 +128,7 @@ def create(app, human_token, agent_token):
     api = FastAPI(title="ECU-in-the-Loop", lifespan=life)
 
     def role(token, name="agent"):
-        if secrets.compare_digest(token.encode(), human_token.encode()):
+        if secrets.compare_digest(token.encode(), human_token.encode()) or any(secrets.compare_digest(digest(token), x) for x in earlier):
             return "human"
         if secrets.compare_digest(token.encode(), agent_token.encode()):
             return "agent:" + "".join(c for c in name if c.isalnum() or c in "-_ .")[:40]
@@ -153,13 +180,30 @@ def create(app, human_token, agent_token):
     def finding_review(number: str, body: Review, who=Depends(actor)):
         return app.review_finding(who, number, body.status, body.reason)
 
+    @api.post("/api/projects")
+    def project_new(body: Project, who=Depends(human)):
+        return {"id": app.create_project(who, body.name, body.profile)}
+
+    @api.patch("/api/project")
+    def project_setup(body: Setup, who=Depends(actor)):
+        app.configure(who, **body.model_dump(exclude_unset=True))
+        return app.state()
+
+    @api.get("/api/answers")
+    def answers(_=Depends(actor)):
+        return app.answers
+
+    @api.post("/api/readings")
+    def reading(body: Reading, who=Depends(actor)):
+        return app.reading(who, body.group, body.since)
+
     @api.get("/api/ports")
     def ports(_=Depends(actor)):
         return serial_ports()
 
     @api.post("/api/connect")
     def connect(body: Connect, who=Depends(human)):
-        app.connect(who, body.profile, port=body.port, bitrate=body.bitrate, mode=body.mode)
+        app.connect(who, body.profile, port=body.port, bitrate=body.bitrate, mode=body.mode, remember=body.remember)
         return app.state()
 
     @api.post("/api/agent-access")
@@ -211,18 +255,22 @@ def create(app, human_token, agent_token):
     def scripts(_=Depends(actor)):
         return app.scripts()
 
-    @api.put("/api/scripts/{name}")
-    def save(name: str, body: Script, who=Depends(actor)):
-        app.save_script(who, name, body.source)
+    @api.put("/api/scripts/{kind}/{name}")
+    def save(kind: str, name: str, body: Script, who=Depends(actor)):
+        app.save_script(who, name, body.source, kind)
         return {"saved": name}
 
     @api.post("/api/loop")
     def loop(body: Start, who=Depends(actor)):
-        return app.start_loop(who, body.script, body.dbc_rev, body.note)
+        return app.start_loop(who, body.script, body.dbc_rev, body.note, scenario=body.scenario, diagnostic=body.diagnostic, confirmed=body.confirmed)
 
     @api.get("/api/loop")
     def loop_state(_=Depends(actor)):
         return app.run.report if app.run else None
+
+    @api.post("/api/loop/hold")
+    def loop_hold(body: Decision, who=Depends(actor)):
+        return app.hold(who, body.approve)
 
     @api.delete("/api/loop")
     def loop_stop(_=Depends(actor)):
@@ -313,11 +361,14 @@ def main():
     private = ROOT / "private"
     private.mkdir(exist_ok=True)
     url = f"http://127.0.0.1:{args.port}"
+    known = private / "browser_tokens.json"
+    earlier = json.loads(known.read_text(encoding="utf-8")) if known.exists() else []
+    known.write_text(json.dumps((earlier + [digest(human_token)])[-10:]), encoding="utf-8")
     (private / "agent.json").write_text(json.dumps({"url": url, "token": agent_token}), encoding="utf-8")
     print(f"User interface: {url}/#token={human_token}", flush=True)
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, [f"{url}/#token={human_token}"]).start()
-    uvicorn.run(create(App(), human_token, agent_token), host="127.0.0.1", port=args.port, log_level="warning")
+    uvicorn.run(create(App(), human_token, agent_token, earlier), host="127.0.0.1", port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

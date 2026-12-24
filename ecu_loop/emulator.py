@@ -1,6 +1,6 @@
-"""Vehicle network emulator: runs a script and sends its messages cyclically.
+"""Vehicle network emulator. An emulation script sends messages cyclically, a scenario changes signals on top.
 
-A run script is a Python file with any number of functions per time raster:
+An emulation script is a Python file with any number of functions per time raster:
 
     from ecu_loop.emulator import every
 
@@ -8,7 +8,16 @@ A run script is a Python file with any number of functions per time raster:
 
     @every(10)
     def powertrain(net):
-        net.send("Drive", MotorSpeed=net.ramp((0, 0), (8, 6000), (16, 0)))
+        net.send("Drive", MotorSpeed=0)
+
+A scenario works with any emulation script that sends the messages it names:
+
+    @every(20)
+    def drive(net):
+        net.set("Drive.MotorSpeed", net.ramp((0, 0), (8, 6000), (16, 0)))
+        net.sending("Motion", net.t < 10)
+
+Who wins: signals set by hand, then the scenario, then the emulation script. On hold `net.t` stands still and messages keep running.
 """
 import hashlib
 import heapq
@@ -54,6 +63,8 @@ class Net:
         self.messages = set()
         self.overrides = {}
         self.muted = frozenset()
+        self.scenario = {}
+        self.off = frozenset()  # switched off by the scenario
 
     def ramp(self, *points):
         """Linear between (time in s, value), e.g. to pull the engine speed up and back down."""
@@ -88,6 +99,23 @@ class Net:
             raise ValueError(f"{key} can only carry {low:g} to {high:g}")
         self.overrides = self.overrides | {key: value}
 
+    def set(self, key, value):
+        """For scenarios: sets "Message.Signal" for all following frames. None hands it back to the emulation script."""
+        message, _, name = key.partition(".")
+        try:
+            self._db.get_message_by_name(message).get_signal_by_name(name)
+        except KeyError:
+            raise KeyError(f"signal {key}") from None
+        if value is None:
+            self.scenario.pop(key, None)
+        else:
+            self.scenario[key] = value
+
+    def sending(self, message, on):
+        """For scenarios: switches a message off and on again."""
+        self.message(message)
+        self.off = self.off - {message} if on else self.off | {message}
+
     def mute(self, message, muted):
         """A muted message is not sent, whatever the script does."""
         try:
@@ -110,17 +138,19 @@ class Net:
         if unknown:
             raise KeyError(f"{message} has no signal {', '.join(sorted(unknown))}")
         self.messages.add(message)
-        if message in self.muted:
+        if message in self.muted or message in self.off:
             for s in m.signals:
                 self.sent.pop(f"{message}.{s.name}", None)
             return
         manual = {k.partition(".")[2]: v for k, v in self.overrides.items() if k.partition(".")[0] == message}
-        signals = signals | manual
+        staged = {k.partition(".")[2]: v for k, v in self.scenario.items() if k.partition(".")[0] == message}
+        signals = signals | staged | manual
         rest = {s.name: idle(s) for s in m.signals if s.name not in signals}
         data = bytearray(m.encode(rest | signals, strict=False, scaling=True))
         if crc:
             data[0] = crc(bytes(data))
-        note = f" · manual: {', '.join(sorted(manual))}" if manual else ""
+        by = f" · scenario: {', '.join(sorted(staged.keys() - manual.keys()))}" if staged.keys() - manual.keys() else ""
+        note = by + (f" · manual: {', '.join(sorted(manual))}" if manual else "")
         self._bus.send("emulator", m.frame_id, data, ext=m.is_extended_frame,
                        origin=f"{self._script}:{self._function} · DBC r{self._rev}{note}")
         now = time.time()
@@ -168,39 +198,63 @@ def manual_script(db):
 
 
 class Emulator:
-    def __init__(self, bus, db, rev, script):
+    def __init__(self, bus, db, rev, script, scenario=None):
         self.net = Net(bus, db, rev, script.name)
-        self.script, self.bus = script, bus
+        self.script, self.scenario, self.bus = script, scenario, bus
+        self.duration = (scenario or script).duration
+        # the scenario comes first, so that a frame due at the same moment already carries its values
+        self.tasks = [(f, f"scenario {f.__name__}") for f in scenario.tasks] if scenario else []
+        self.tasks += [(f, f.__name__) for f in script.tasks]
+        self._clock, self._held, self._since = threading.Lock(), 0.0, None
         self.error = None
-        self.timing = {f.__name__: {"every_ms": f.every_ms, "calls": 0, "worst_late_ms": 0.0} for f in script.tasks}
+        self.timing = {name: {"every_ms": f.every_ms, "calls": 0, "worst_late_ms": 0.0} for f, name in self.tasks}
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="emulator", daemon=True)
 
     def start(self):
-        if setup := getattr(self.script.module, "setup", None):
-            setup(self.net)
+        for script in filter(None, (self.script, self.scenario)):
+            if setup := getattr(script.module, "setup", None):
+                setup(self.net)
         self._thread.start()
+
+    @property
+    def held(self):
+        return self._since is not None
+
+    def hold(self, on):
+        """Freezes the time of the scripts. Messages keep running with the values of this moment."""
+        with self._clock:
+            now = time.perf_counter()
+            if on and self._since is None:
+                self._since = now
+            elif not on and self._since is not None:
+                self._held += now - self._since
+                self._since = None
+
+    def _time(self, due, start):
+        with self._clock:
+            return max(self.net.t, (due if self._since is None else min(due, self._since)) - start - self._held)
 
     def _loop(self):
         start = time.perf_counter()
-        heap = [(start, i, f) for i, f in enumerate(self.script.tasks)]
+        heap = [(start, i, *task) for i, task in enumerate(self.tasks)]
         heapq.heapify(heap)
         try:
             while not self._stop.is_set():
-                due, i, function = heapq.heappop(heap)
-                if due - start >= self.script.duration:
+                due, i, function, name = heapq.heappop(heap)
+                if self._time(due, start) >= self.duration:
                     break
                 if self._wait(due):
                     break
                 now = time.perf_counter()
-                row = self.timing[function.__name__]
+                row = self.timing[name]
                 row["calls"] += 1
                 row["worst_late_ms"] = round(max(row["worst_late_ms"], (now - due) * 1000), 2)
-                self.net.t, self.net._function = due - start, function.__name__
+                self.net.t, self.net._function = self._time(due, start), name
                 function(self.net)
                 period = function.every_ms / 1000
                 missed = max(0, int((time.perf_counter() - due) / period))
-                heapq.heappush(heap, (due + period * (1 + missed), i, function))
+                heapq.heappush(heap, (due + period * (1 + missed), i, function, name))
         except Exception as exc:
             self.error = f"{type(exc).__name__} in {self.net._function}: {exc}"
             if self.bus.session:

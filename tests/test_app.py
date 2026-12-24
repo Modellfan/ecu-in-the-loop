@@ -83,7 +83,7 @@ def test_real_bus_does_not_transmit_by_default(app):
     with pytest.raises(PermissionError):
         app.bus.send("emulator", 0x100, b"\x00")
     with pytest.raises(PermissionError):
-        app.start_loop("agent:x", "speed_ramp")
+        app.start_loop("agent:x", "vehicle")
 
 
 def test_dbc_revisions(app):
@@ -158,7 +158,7 @@ def test_sessions_and_paths(client):
     assert client.get("/api/sessions", headers=client.human).json()[0]["counts"]["uds"] == 1
     assert "F1 90" in client.get(f"/api/sessions/{sid}/uds/csv", headers=client.human).text
     assert client.get("/api/sessions/..%5Cx/uds", headers=client.human).status_code in (400, 404)
-    assert client.put("/api/scripts/..x", json={"source": ""}, headers=client.agent).status_code == 400
+    assert client.put("/api/scripts/emulation/..x", json={"source": ""}, headers=client.agent).status_code == 400
 
 
 def wait_for(condition, seconds=4):

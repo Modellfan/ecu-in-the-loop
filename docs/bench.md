@@ -1,6 +1,6 @@
 # First contact on the test bench
 
-The *Start* page leads through these steps. Nothing is written to the ECU.
+Open *Project*, choose the interface, then follow *First contact* on the *Main* page. Nothing is written to the ECU.
 
 ## Before you connect
 
@@ -18,7 +18,7 @@ The *Start* page leads through these steps. Nothing is written to the ECU.
 | 2. Listen | No frame | What the ECU sends on its own, with cycle times |
 | 3. Identify and read faults | 0x22 for identifiers, 0x19 02 for trouble codes | CAN IDs, variant, format of trouble codes |
 
-Results from real hardware are logged on the *Findings* page with the session as source. Results of the virtual ECU are not.
+Results from real hardware are logged under *Project, Findings* with the log as source. Results of the virtual ECU are not.
 
 ## If nothing arrives while listening
 

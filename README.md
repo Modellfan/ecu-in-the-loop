@@ -14,13 +14,19 @@ Tested against a built-in virtual ECU (`profiles/demo`, fictional). **Not yet te
 
 | Page | What it does |
 |---|---|
-| Start | Guided first contact: connect, listen, identify the variant and read the fault memory |
-| Diagnostics | Read identifiers, trouble codes and codings, run output tests, send raw UDS requests |
+| Main | One run at a glance: vehicle emulator, ECU and diagnostic manager, with Run, Hold and Stop, the result and charts. Also guided first contact and the live bus |
+| Diagnostics | Read identifiers, trouble codes and codings, run output tests. The answer appears in the row. *Read all* saves the values with their meaning and compares them with the last time |
 | Control | Set signals with sliders, switch messages on and off, and watch the fault memory react next to it. Pin what you need, note what you hear or see |
-| Bus | Messages with sender and cycle time, DBC revisions with reason, diff and restore |
-| Loop | Scripted runs, sent signal versus UDS readback, trouble code comparison, charts |
-| Sessions | Every frame, UDS exchange and event, filter by sender, export as CSV |
-| Findings | What is known, from which source, with which confidence. Contradictions stay visible |
+| Runs | Every run with setup, result, charts and full log, next to what was read by hand. Load the setup of an old run again, export as CSV |
+| Project | Everything a run is built from: ECU definitions, interface, DBC revisions, scripts and findings with source and confidence |
+
+A run combines three scripts. Any scenario works with any emulation script that sends the messages it names.
+
+| Script | Task |
+|---|---|
+| Emulation | Sends the messages of the vehicle, each at its own cycle time |
+| Scenario (optional) | Changes signals over time, for example a speed ramp. *Hold* freezes it while messages keep running |
+| Diagnostic (optional) | Asks the ECU meanwhile. Requests that write have to be declared and are confirmed before the run |
 
 ## Start
 
@@ -33,7 +39,7 @@ python -m venv .venv
 .venv/Scripts/python -m ecu_loop.server
 ```
 
-The browser opens with the last used ECU as a virtual device. The *Start* page leads from the cable to the fault memory. A real bus
+The browser opens with the last used project and a virtual ECU. *First contact* on the Main page leads from the cable to the fault memory. A real bus
 (SLCAN adapter, for example CANable) always starts with listening. See [docs/bench.md](docs/bench.md).
 
 | Access | What the app may send |
@@ -50,13 +56,14 @@ The browser opens with the last used ECU as a virtual device. The *Start* page l
 claude mcp add ecu-loop -- /path/to/ecu-in-the-loop/.venv/Scripts/ecu-loop-mcp
 ```
 
-The agent can read, revise the DBC, write run scripts, start runs, set signals and record findings. Writing UDS services wait for
+The agent can read, revise the DBC, write scripts, start and hold runs, set signals and record findings. Writing UDS services wait for
 your approval in the web app. On a real bus you also allow the agent once per connection. Security access and flash programming
 are blocked for everybody.
 
 ## Your own ECU
 
-A profile is a folder with `profile.json` (variants, DIDs, trouble codes, routines, checks; optional `known_frames`, `pins`, `tips`, `default_run`), `start.dbc` and `runs/*.py`.
+A profile is a folder with `profile.json` (variants, DIDs, trouble codes, routines, checks; optional `known_frames`, `pins`, `tips`, `default_run`), `start.dbc` and scripts in `scripts/emulation`, `scripts/scenario` and `scripts/diagnostic`.
+A project starts as a copy of them and then has its own DBC, scripts, findings and runs.
 Copy `profiles/demo` to `private/profiles/<id>`; `private/` is ignored by Git. `tools/build_catalogue.py` builds a profile
 from ODX/MCD databases you already have, see [docs/extraction.md](docs/extraction.md).
 

@@ -1,0 +1,181 @@
+"""Runs made of emulation, scenario and diagnostic script, and projects."""
+import time
+
+import pytest
+
+from ecu_loop.app import App
+from ecu_loop.server import create, digest
+from tests.test_app import app, client, wait_for  # noqa: F401
+
+
+def finish(app, seconds=15):
+    assert wait_for(lambda: not app.run.running, seconds)
+    app.session.flush()
+    return app.run.report
+
+
+SCENARIO = """
+from ecu_loop.emulator import every
+DURATION = 1.5
+@every(10)
+def up(net):
+    net.set("Motion.Speed", net.ramp((0, 0), (1.5, 150)))
+"""
+
+
+def test_scenario_sits_between_emulation_and_hand(app):
+    app.save_script("human", "up", SCENARIO, "scenario")
+    app.start_loop("human", "vehicle", scenario="up", diagnostic=None)
+    speed = lambda: app.run.emulator.net.sent.get("Motion.Speed", (0, 0))[1]
+    assert wait_for(lambda: speed() > 20)
+    app.set_signals("human", {"Motion.Speed": 7})
+    assert wait_for(lambda: speed() == 7)
+    report = finish(app)
+    assert report["state"] == "done" and report["scenario"] == "up" and report["not_sent"] == []
+    origins = {f["origin"] for f in app.store.rows(report["session"], "frames", limit=5000)}
+    assert "vehicle:motion · DBC r1 · scenario: Speed" in origins and "vehicle:motion · DBC r1 · manual: Speed" in origins
+
+
+def test_hold_freezes_the_scenario_but_not_the_messages(app):
+    app.save_script("human", "up", SCENARIO, "scenario")
+    app.start_loop("human", "vehicle", scenario="up", diagnostic=None)
+    assert wait_for(lambda: app.run.emulator.net.t > 0.4)
+    assert app.hold("human", True)["held"]
+    time.sleep(0.15)
+    net = app.run.emulator.net
+    t, value, sent = net.t, net.sent["Motion.Speed"][1], net.sent["Motion.Speed"][0]
+    time.sleep(2)
+    assert app.run.running and net.t == t and net.sent["Motion.Speed"][1] == value and net.sent["Motion.Speed"][0] > sent + 1.5
+    app.hold("human", False)
+    report = finish(app)
+    assert report["state"] == "done" and 1.3 < report["t"] <= 1.6
+
+
+def test_scenario_switches_a_message_off(app):
+    app.save_script("human", "off", SCENARIO.replace('net.set("Motion.Speed", net.ramp((0, 0), (1.5, 150)))', 'net.sending("Drive", False)'), "scenario")
+    app.start_loop("human", "vehicle", scenario="off")
+    assert wait_for(lambda: app.run.report["muted"] == ["Drive"])
+    report = finish(app)
+    assert "U0100" in [d["sae"] for d in report["faults"]["now"] if d["active"]]
+
+
+DIAG = """
+from ecu_loop.emulator import every
+def start(diag):
+    diag.note("begin")
+@every(200)
+def ask(diag):
+    diag.state.setdefault("seen", []).append(diag.read("0xF190"))
+def finish(diag):
+    diag.note(len(diag.state["seen"]))
+    diag.faults()
+"""
+
+
+def test_diagnostic_script_asks_during_the_run(app):
+    app.save_script("human", "up", SCENARIO, "scenario")
+    app.save_script("human", "ask", DIAG, "diagnostic")
+    app.start_loop("human", "vehicle", scenario="up", diagnostic="ask")
+    report = finish(app)
+    assert report["state"] == "done", report
+    notes = [e["detail"]["text"] for e in app.store.rows(report["session"], "events") if e["kind"] == "note"]
+    assert notes[0] == "begin" and 4 <= int(notes[1]) <= 8
+    uds = app.store.rows(report["session"], "uds")
+    assert {u["actor"] for u in uds} == {"diagnostic script"} and uds[-1]["request"].startswith("19 02")
+
+
+def test_error_in_diagnostic_script_is_reported(app):
+    app.save_script("human", "up", SCENARIO, "scenario")
+    app.save_script("human", "bad", DIAG.replace('"0xF190"', "nope"), "diagnostic")
+    app.start_loop("human", "vehicle", scenario="up", diagnostic="bad")
+    report = finish(app)
+    assert report["state"] == "error" and "ask" in report["error"] and report["t"] > 1.3  # the emulator still ran to the end
+
+
+def test_writing_diagnostic_script_needs_the_human(client, app):
+    body = {"script": "vehicle", "diagnostic": "fresh_start"}
+    for headers, extra in ((client.human, {}), (client.agent, {"confirmed": True})):
+        r = client.post("/api/loop", json=body | extra, headers=headers)
+        assert r.status_code == 403 and "14FFFFFF" in r.json()["detail"]
+    assert client.post("/api/loop", json=body | {"confirmed": True}, headers=client.human).json()["writes"] == ["14FFFFFF"]
+    assert wait_for(lambda: app.run.report["faults"])
+    app.run.stop()
+
+
+@pytest.mark.parametrize("source,text", [
+    ('def start(diag):\n    diag.request("14FFFFFF")\n@every(1000)\ndef a(diag): pass', "not listed in WRITES"),
+    ('WRITES = ["2701"]\n@every(1000)\ndef a(diag): pass', "blocked")])
+def test_undeclared_or_blocked_writes_are_refused(app, source, text):
+    app.save_script("human", "sneaky", "from ecu_loop.emulator import every\n" + source, "diagnostic")
+    if text == "blocked":
+        with pytest.raises(ValueError, match=text):
+            app.start_loop("human", "vehicle", diagnostic="sneaky", confirmed=True)
+        return
+    app.start_loop("human", "vehicle", diagnostic="sneaky", confirmed=True)
+    assert wait_for(lambda: text in (app.run.report.get("diagnostic_error") or ""))
+    app.run.stop()
+    assert not any(f.data[1:2] == b"\x14" for f in app.bus.recent if f.dir == "tx")
+
+
+def test_only_work_leaves_a_log_and_runs_are_numbered(client, app):
+    logs = lambda: client.get("/api/sessions", headers=client.human).json()
+    app.connect("human", "demo")
+    app.connect("human", "demo")
+    assert logs() == []
+    app.save_script("human", "up", SCENARIO, "scenario")
+    n = len(logs())
+    for _ in range(2):
+        app.start_loop("human", "vehicle", scenario="up", note="try")
+        finish(app)
+    app.uds("human", b"\x22\xf1\x90")
+    out = logs()
+    assert [x["number"] for x in out if x["kind"] == "run"] == [2, 1] and len(out) == n + 3
+    run = next(x for x in out if x["kind"] == "run")
+    assert run["end"]["state"] == "done" and run["start"]["scenario_source"] == SCENARIO and run["meta"]["note"] == "try"
+    assert out[0]["kind"] == "hand" and out[0]["by_hand"] == 1
+
+
+def test_reading_is_kept_with_meaning_and_compared(client, app):
+    group = next(d["group"] for d in app.profile.items("dids") if d["id"] == "0x0600")
+    read = lambda: [client.post("/api/uds", json={"request": "220600"}, headers=client.human), client.post("/api/readings", json={"group": group}, headers=client.human).json()][1]
+    first = read()
+    assert first["changed"] == [] and first["compared_with"] is None and first["values"][0]["fields"]
+    app.uds("human", bytes.fromhex("2E06001234"), human=True)
+    second = read()
+    assert [(c["did"], c["now"]) for c in second["changed"]] == [("0x0600", "12 34")]
+    assert len(client.get("/api/sessions", headers=client.human).json()[0]["readings"]) == 2
+    assert "220600" in client.get("/api/answers", headers=client.human).json()
+
+
+def test_projects_keep_their_setup(client, app, tmp_path):
+    assert client.post("/api/projects", json={"name": "Second Bench", "profile": "demo"}, headers=client.agent).status_code == 403
+    key = client.post("/api/projects", json={"name": "Second Bench", "profile": "demo"}, headers=client.human).json()["id"]
+    assert client.post("/api/projects", json={"name": "second bench", "profile": "demo"}, headers=client.human).status_code == 400
+    client.post("/api/connect", json={"profile": key}, headers=client.human)
+    assert client.patch("/api/project", json={"scenario": "nope"}, headers=client.human).status_code == 404
+    s = client.patch("/api/project", json={"emulation": "vehicle", "scenario": "speed_ramp"}, headers=client.human).json()
+    assert s["project"] == key and s["setup"]["scenario"] == "speed_ramp"
+    app.dbc.commit(app.dbc.text(1).replace("(0.5,0)", "(0.25,0)"), "human", "only here")
+    app.close()
+    again = App(tmp_path, [app.profiles["demo"].parent])
+    assert again.project == key and again.setup["scenario"] == "speed_ramp" and again.dbc.history()[-1]["rev"] == 2
+    again.connect("human", "demo")
+    assert again.setup["scenario"] is None and again.dbc.history()[-1]["rev"] == 1
+    again.close()
+
+
+def test_old_workspace_is_taken_over(app, tmp_path):
+    app.close()
+    base = tmp_path / "old" / "demo" / "runs"
+    base.mkdir(parents=True)
+    (base / "mine.py").write_text("x = 1", encoding="utf-8")
+    old = App(tmp_path / "old", [app.profiles["demo"].parent])
+    assert [s["name"] for s in old.scripts()["emulation"]] == ["manual", "mine", "vehicle"] and old.scripts()["scenario"] and (base / "mine.py").exists()
+    old.close()
+
+
+def test_open_tab_survives_a_restart(app):
+    from fastapi.testclient import TestClient
+    c = TestClient(create(app, "new", "agent", [digest("old")]))
+    code = lambda t: c.get("/api/state", headers={"X-Token": t}).status_code
+    assert (code("old"), code("new"), code("other"), code(digest("old"))) == (200, 200, 401, 401)

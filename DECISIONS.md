@@ -43,3 +43,13 @@ Known CANable USB IDs get `M1` or `M0` and `O`. Consequence: whether the adapter
 ### DEC-012 – The fault memory is the main feedback
 Proposed. Not every ECU variant can read its input signals back. Trouble codes for missing messages exist more often, so the Control page reads the fault
 memory every 3 s while sending and compares it with the first reading. It only uses service 0x19 and can be switched off.
+
+### DEC-013 – Five pages, a run in the middle
+Owner, 2026-12 (fewer pages, no start page, Loop becomes Main, projects as frame, answers in the row); the split into Main, Diagnostics, Control, Runs and
+Project: proposed and accepted. "Run" replaces "session": one run is one pass with fixed versions of scripts and DBC.
+
+### DEC-014 – Hold freezes only the scenario
+Proposed and accepted by the owner, 2026-12. If the messages stopped too, the ECU would report timeouts that have nothing to do with the test.
+
+### DEC-015 – Earlier browser links stay valid
+Owner wish (link survives a restart), 2026-12. Only hashes of the last ten human tokens are stored. The server listens on this computer only.
