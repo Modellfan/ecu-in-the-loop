@@ -41,4 +41,5 @@ or fully testable without it). All wishes come from the owner, the wording and c
 | REQ-035 | Main shows next to emulator and diagnostics what matters on the live bus. | CAN logger with the key signals the ECU reports, its messages with cycle time, silent and unknown ones | implemented |
 | REQ-036 | The live bus and the messages of a log are evaluated in the same view. | Both list each message with count, cycle and signals; each signal shows its value and the range or the values seen, computed from every frame | verified by tests |
 | REQ-037 | Signals of recorded messages can be plotted. | One or more signals ticked in the list appear below each other on one time axis, live and for a log | implemented |
+| REQ-038 | A diagnostic script can check whether the ECU accepts what is sent. | It switches messages on, tells untested codes from passed and active ones, changes signals step by step, states its results and ends the run | verified by tests |
 | REQ-016 | The repository contains no manufacturer data. | Check blocks forbidden folders, types, archives, object names and VINs in the whole history | verified by tests |

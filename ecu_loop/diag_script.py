@@ -103,16 +103,28 @@ class Diag:
         self._run.faults_read(r)
         return r.get("dtcs")
 
+    def codes(self):
+        """Reads the fault memory as {code: "active", "stored" or "untested"}. A code the ECU supports but does not list has passed its test.
+        None without an answer."""
+        r = self._run.diag.read_dtcs("diagnostic script")
+        self._run.faults_read(r)
+        if r["result"] != "positive":
+            return None
+        state = lambda d: "active" if d["active"] else "untested" if d["status"] & 0x50 and not d["confirmed"] else "stored"
+        return {d["code"]: state(d) for d in [*r["dtcs"], *r["untested"]]}
+
     def listen(self, seconds):
         """Collects what the ECU sends on its own. Nothing is sent by this script meanwhile."""
         self._run.activity(f"Listening for {seconds:g} s")
         self._run.publish("listen", self._run.tools.listen(seconds, self._run.wait))
+        self._run.activity(None)
 
     def identify(self):
         """Reads the identifiers the variants differ in, selects the variant if exactly one fits. False without an answer."""
         self._run.activity("Identifying the ECU")
         found = self._run.tools.identify()
         self._run.publish("identify", found)
+        self._run.activity(None)
         return found["reachable"]
 
     def read_group(self, group):
@@ -126,6 +138,7 @@ class Diag:
                 break
         if dids:
             self._run.tools.keep(group, since)
+        self._run.activity(None)
 
     def compare(self):
         """Reads back the signals named in the project's checks and compares them with what was sent."""
@@ -142,6 +155,30 @@ class Diag:
     def wait(self, seconds):
         """Waits, but ends at once when the run is stopped."""
         self._run.wait(seconds)
+
+    @property
+    def stopping(self):
+        return self._run.stopping
+
+    def signal(self, key, value):
+        """Sets "Message.Signal" of the emulation like a scenario does, None hands it back. Values set by hand win."""
+        self._run.emulator.net.set(key, value)
+
+    def sending(self, message, on):
+        """Switches a message of the emulation off or on. Used in start(), it is off from the very first frame."""
+        self._run.emulator.net.sending(message, on)
+
+    def progress(self, text):
+        """Shows what the script is doing at the moment."""
+        self._run.activity(text)
+
+    def result(self, text, ok=None):
+        """Adds a line to the result of the run. ok: True, False or None for a plain observation."""
+        self._run.result(str(text), ok)
+
+    def end(self):
+        """Ends the run after this call, as done."""
+        self._run.emulator.end()
 
     def note(self, text):
         """Writes a line into the log of the run."""

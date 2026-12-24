@@ -234,7 +234,7 @@ function updateMain(force) {
   $("flow-received").textContent = `${received} message${received === 1 ? "" : "s"} received`;
   $("flow-faults").replaceChildren(...(faults ? [badge(`${faults.filter((d) => d.active).length} active faults`, faults.some((d) => d.active) ? "bad" : "ok"), ` ${faults.length} stored`] : ["ready"]));
   const x = on && !r.activity && r.duration_s ? r.t / r.duration_s * 200 : 0; document.querySelectorAll(".playhead").forEach((l) => { l.setAttribute("x1", x); l.setAttribute("x2", x); l.classList.toggle("on", x > 0); });
-  const key = JSON.stringify([r?.number, r?.state, r?.checks, r?.faults, r?.diagnostic_error, r?.error, r?.listen, r?.identify, r?.timeline, r?.sounds, r?.answers]);
+  const key = JSON.stringify([r?.number, r?.state, r?.checks, r?.faults, r?.diagnostic_error, r?.error, r?.listen, r?.identify, r?.timeline, r?.sounds, r?.answers, r?.results]);
   if (key !== lastRun || force || !$("report").childElementCount) { $("report").replaceChildren(...(r ? [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `Result of run ${r.number}`), h("button", { onclick: noteObservation }, "Note observation")), reportView(r))] : [])); if (r && !on && (key !== lastRun || !$("charts").childElementCount)) loopCharts().catch((e) => toast(e.message)); lastRun = key; }
 }
 const STATES = { running: ["running", "info"], done: ["done", "ok"], error: ["error", "bad"], stopped: ["stopped", "warn"] };
@@ -522,6 +522,7 @@ async function busCard(sid = "live") {
     card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, "Messages on the bus"), h("button", { onclick: () => { const l = (bus.live ? live.messages : bus.list).filter(defOf), all = l.every((m) => busOpen.has(busKey(m))); l.forEach((m) => all ? busOpen.delete(busKey(m)) : busOpen.add(busKey(m))); updateBus(); } }, "Open or close all")),
       h("p", { class: "small muted" }, `Open a message to see its signals and tick the ones to plot. Read with DBC revision ${signals.rev}.`), h("div", { id: "bus" }))];
 }
+const resultsView = (l) => [h("h4", {}, "What the script found"), table(["Time", "Result", "Observation"], l.map((x) => h("tr", {}, num(fmt(x.t) + " s"), cell(badge(x.ok == null ? "info" : x.ok ? "ok" : "not ok", x.ok == null ? "info" : x.ok ? "ok" : "bad")), cell(x.text))))];
 // Older logs also list codes whose test never ran
 const isFault = (d) => (d.status & ~0x50) !== 0;
 function reportView(r) {
@@ -529,7 +530,7 @@ function reportView(r) {
   return [h("p", {}, badge(...(r.held ? ["on hold", "warn"] : STATES[r.state])), ` ${[r.scenario, r.script === "silent" ? "nothing sent" : r.script].filter(Boolean).join(" on ")}, DBC r${r.dbc_rev}, started by ${who(r.actor)} `, r.simulated && evidence("simulated")), r.error && h("p", {}, badge("error", "bad"), " ", r.error), !r.error && r.diagnostic_error && h("p", {}, badge("error", "bad"), " ", r.diagnostic_error),
     r.not_sent?.length > 0 && h("p", {}, badge("no effect", "warn"), ` The scenario changes ${r.not_sent.join(", ")}, but the emulation script does not send it.`),
     r.identify && identifyView(r.identify), r.listen && listenView(r.listen), r.timeline?.length > 0 && timelineView(r.timeline), r.state === "running" && r.sounds?.length > 0 && [h("h4", {}, "When the sound changed"), soundChanges(r.sounds.slice(-20))],
-    r.answers?.length > 0 && answersView(r.answers),
+    r.results?.length > 0 && resultsView(r.results), r.answers?.length > 0 && answersView(r.answers),
     r.checks.length > 0 && table(["Signal", "Last sent", "Last read", "Largest deviation", "Ratio", "Result"], r.checks.map((c) => h("tr", {}, cell(c.signal, h("br"), h("small", { class: "muted mono" }, c.did)), num(fmt(c.sent)), num(fmt(c.read)), num(fmt(c.worst)), num(fmt(c.ratio)), cell(badge(c.ok ? "match" : c.text || "deviates", c.ok ? "ok" : "bad"))))),
     r.dtcs ? [list("New trouble codes", r.dtcs.new, "bad"), list("Gone", r.dtcs.gone, "ok"), list("Remaining", r.dtcs.remaining, "warn"), !faults.length && h("p", {}, badge("No trouble code stored", "ok")), untested > 0 && h("p", { class: "small muted" }, `${untested} more codes have not been tested by the ECU yet. That is no fault.`)] : r.state !== "running" && h("p", { class: "muted" }, r.diagnostic ? "The fault memory gave no answer." : "The fault memory was not read, no diagnostic script was chosen.")];
 }

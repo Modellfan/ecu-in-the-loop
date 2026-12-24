@@ -23,7 +23,7 @@ class LoopRun:
                         "scenario": scenario and scenario.name, "diagnostic": diagnostic and diagnostic.name, "writes": sorted(allowed),
                         "dbc_rev": rev, "duration_s": duration if math.isfinite(duration) else None, "progress": 0.0, "t": 0.0, "held": False,
                         "activity": None, "timeline": [], "listen": None, "identify": None,
-                        "overrides": {}, "muted": [], "checks": [], "sounds": [], "prompt": None, "answers": [], "faults": None, "dtcs": None, "simulated": bus.adapter.simulated}
+                        "overrides": {}, "muted": [], "checks": [], "sounds": [], "results": [], "prompt": None, "answers": [], "faults": None, "dtcs": None, "simulated": bus.adapter.simulated}
         self._results = {}
         self._owner = {}
         self._first = None
@@ -137,6 +137,10 @@ class LoopRun:
 
     def activity(self, text):
         self._report["activity"] = text
+
+    def result(self, text, ok):
+        self._report["results"] = [*self._report["results"], {"t": round(self.emulator.net.t, 1), "text": text, "ok": ok}]
+        self.log("diagnostic script", "result", text=text, ok=ok)
 
     def publish(self, key, value):
         self._report[key] = value

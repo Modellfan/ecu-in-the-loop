@@ -125,9 +125,9 @@ class Net:
         except KeyError:
             raise KeyError(f"signal {key}") from None
         if value is None:
-            self.scenario.pop(key, None)
+            self.scenario = {k: v for k, v in self.scenario.items() if k != key}
         else:
-            self.scenario[key] = value
+            self.scenario = self.scenario | {key: value}  # a new dict, because a diagnostic script may set values while frames are built
 
     def sending(self, message, on):
         """For scenarios: switches a message off and on again."""
@@ -279,6 +279,10 @@ class Emulator:
             if setup := getattr(script.module, "setup", None):
                 setup(self.net)
         self._thread.start()
+
+    def end(self):
+        """Ends the run regularly, for scripts that know when they are through."""
+        self.duration = 0.0
 
     @property
     def held(self):

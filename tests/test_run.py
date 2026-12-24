@@ -1,4 +1,6 @@
 """Runs made of emulation, scenario and diagnostic script, and projects."""
+from types import SimpleNamespace
+
 import time
 
 import pytest
@@ -295,3 +297,49 @@ def test_messages_of_the_ecu_are_shown_but_not_sent(app, client):
     assert wait_for(lambda: {"Drive", "Motion", "Mode"} <= app.run.emulator.net.messages)
     assert "Status" not in app.run.emulator.net.messages
     app.run.stop()
+
+
+def test_progress_text_ends_with_the_reading(app):
+    """It used to stay at "Reading coding, 13 of 13" until the run ended."""
+    app.save_script("human", "who", QUICK_IDENTIFY.replace("DURATION = 0", "DURATION = 20").replace("def start", "@every(50)\ndef go").replace(
+        "    diag.listen(0.2)", '    if diag.state.get("done"):\n        return\n    diag.state["done"] = True\n    diag.listen(0.2)').replace(
+        "\nDURATION", "\nfrom ecu_loop.emulator import every\nDURATION", 1), "diagnostic")
+    app.start_loop("human", "silent", diagnostic="who")
+    assert wait_for(lambda: app.run.report["identify"])
+    assert wait_for(lambda: app.run.report["activity"] is None and any(r["group"] == "Coding" for x in app.store.list() for r in x["readings"]))
+    assert app.run.report["state"] == "running"
+    app.run.stop()
+
+
+CHECK = """
+from ecu_loop.emulator import every
+def start(diag):
+    diag.sending("Motion", False)
+@every(50)
+def go(diag):
+    if diag.state.get("done"):
+        return
+    diag.state["done"] = True
+    diag.wait(0.3)
+    diag.state["quiet"] = diag._run.emulator.net.sent.get("Motion.Speed")
+    diag.sending("Motion", True)
+    diag.signal("Motion.Speed", 42)
+    diag.wait(0.4)
+    diag.result(f"quiet {diag.state['quiet']}, now {diag._run.emulator.net.sent['Motion.Speed'][1]:g}", True)
+    diag.end()
+"""
+
+
+def test_script_controls_messages_reports_and_ends_the_run(app):
+    app.save_script("human", "check", CHECK, "diagnostic")
+    app.start_loop("human", "manual", diagnostic="check")
+    report = finish(app)
+    assert report["state"] == "done", report
+    assert [(r["text"], r["ok"]) for r in report["results"]] == [("quiet None, now 42", True)]
+
+
+def test_codes_tell_untested_from_passed(app):
+    from ecu_loop.diag_script import Diag
+    answer = app.diag._interpret(bytes.fromhex("1902FF"), bytes.fromhex("5902FF 400002 09 10000A 10 100001 50 100002 28".replace(" ", ""))) | {"t": 0}
+    run = SimpleNamespace(diag=SimpleNamespace(read_dtcs=lambda actor: answer), faults_read=lambda r: None)
+    assert Diag(run).codes() == {"0x400002": "active", "0x100002": "stored", "0x10000A": "untested", "0x100001": "untested"}
