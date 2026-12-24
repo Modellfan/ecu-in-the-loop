@@ -83,15 +83,27 @@ def run_script_save(kind: str, name: str, source: str) -> dict:
 
 
 @mcp.tool()
-def run_loop(script: str, note: str, scenario: str | None = None, diagnostic: str = "standard", dbc_rev: int | None = None) -> dict:
+def run_loop(script: str, note: str, scenario: str | None = None, diagnostic: str = "standard", dbc_rev: int | None = None, step: str | None = None) -> dict:
     """Starts a run: send vehicle messages, let the diagnostic script ask the ECU, compare the fault memory. script 'manual' keeps all DBC messages alive until loop_stop."""
-    return call("POST", "/loop", {"script": script, "scenario": scenario, "diagnostic": diagnostic, "note": note, "dbc_rev": dbc_rev})
+    return call("POST", "/loop", {"script": script, "scenario": scenario, "diagnostic": diagnostic, "step": step, "note": note, "dbc_rev": dbc_rev})
 
 
 @mcp.tool()
 def loop_report() -> dict | None:
     """Result of the active or last run."""
     return call("GET", "/loop")
+
+
+@mcp.tool()
+def run_plan() -> list | dict:
+    """The prepared runs of the project: goal, scripts, what to look for. Pass the id as step to run_loop."""
+    return call("GET", "/plan")
+
+
+@mcp.tool()
+def run_plan_save(steps: list[dict]) -> list | dict:
+    """Replaces the prepared runs. Each step: id, title, goal, look, hint, emulation, scenario, diagnostic. Emulation "silent" sends nothing."""
+    return call("PUT", "/plan", steps)
 
 
 @mcp.tool()

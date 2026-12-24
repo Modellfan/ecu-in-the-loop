@@ -53,3 +53,11 @@ Proposed and accepted by the owner, 2026-12. If the messages stopped too, the EC
 
 ### DEC-015 – Earlier browser links stay valid
 Owner wish (link survives a restart), 2026-12. Only hashes of the last ten human tokens are stored. The server listens on this computer only.
+
+### DEC-016 – Main shows the bus as a picture and nothing else
+Owner, 2026-12: ECU on top, CAN bus, emulator and diagnostic manager below, scripts drawn. Live bus moved to Project, older entries to Runs. The guided first
+contact became the first prepared run (proposed).
+
+### DEC-017 – DBC layout as a bit grid
+Owner wish, 2026-12. Bytes as rows and bits 7 to 0 as columns like the NI-XNET Database Editor and the SavvyCAN signal editor, because the DBC numbers bits that way.
+Editing stays in the text view for now.

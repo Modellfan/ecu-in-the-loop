@@ -15,6 +15,8 @@
     def finish(diag):               # after the last message
         diag.faults()
 
+DURATION limits the run, for example 0 if everything happens in start().
+
 Requests run one after the other. If an answer takes longer than the raster, the missed calls are skipped.
 """
 import time
@@ -41,6 +43,18 @@ def faults(diag):
 
 def finish(diag):
     diag.faults()
+'''
+
+
+IDENTIFY = '''"""Who is it? Listens first, then reads variant, fault memory, identification and coding. Writes nothing."""
+DURATION = 0  # everything happens in start()
+
+
+def start(diag):
+    diag.listen(10)
+    if diag.identify():  # one unanswered request ends the attempt
+        diag.read_group("Identification")
+        diag.read_group("Coding")
 '''
 
 
@@ -84,6 +98,32 @@ class Diag:
         r = self._run.diag.read_dtcs("diagnostic script")
         self._run.faults_read(r)
         return r.get("dtcs")
+
+    def listen(self, seconds):
+        """Collects what the ECU sends on its own. Nothing is sent by this script meanwhile."""
+        self._run.activity(f"Listening for {seconds:g} s")
+        self._run.publish("listen", self._run.tools.listen(seconds, self._run.wait))
+
+    def identify(self):
+        """Reads the identifiers the variants differ in and the fault memory, selects the variant if exactly one fits. False without an answer."""
+        self._run.activity("Identifying the ECU")
+        found, faults = self._run.tools.identify()
+        self._run.publish("identify", found)
+        if faults:
+            self._run.faults_read(faults)
+        return found["reachable"]
+
+    def read_group(self, group):
+        """Reads all identifiers of a page in Diagnostics and keeps them as one record with their meaning."""
+        since, dids = time.time() - 0.05, [d["id"] for d in self._run.diag.profile.items("dids") if d["group"] == group]
+        for i, did in enumerate(dids, 1):
+            if self._run.stopping:
+                return
+            self._run.activity(f"Reading {group.lower()}, {i} of {len(dids)}")
+            if self._run.tools.read(did)["result"] == "timeout":
+                break
+        if dids:
+            self._run.tools.keep(group, since)
 
     def compare(self):
         """Reads back the signals named in the project's checks and compares them with what was sent."""

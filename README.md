@@ -14,13 +14,13 @@ Tested against a built-in virtual ECU (`profiles/demo`, fictional). **Not yet te
 
 | Page | What it does |
 |---|---|
-| Main | One run at a glance: vehicle emulator, ECU and diagnostic manager, with Run, Hold and Stop, the result and charts. Also guided first contact and the live bus |
+| Main | One run at a glance: vehicle emulator, ECU and diagnostic manager, drawn as a picture, with prepared runs, Run, Hold and Stop, the result and charts |
 | Diagnostics | Read identifiers, trouble codes and codings, run output tests. The answer appears in the row. *Read all* saves the values with their meaning and compares them with the last time |
 | Control | Set signals with sliders, switch messages on and off, and watch the fault memory react next to it. Pin what you need, note what you hear or see |
 | Runs | Every run with setup, result, charts and full log, next to what was read by hand. Load the setup of an old run again, export as CSV |
-| Project | Everything a run is built from: ECU definitions, interface, DBC revisions, scripts and findings with source and confidence |
+| Project | Everything a run is built from: ECU definitions, interface, DBC revisions (bit layout with live values, text, history), live bus, scripts and findings with source and confidence |
 
-A run combines three scripts. Any scenario works with any emulation script that sends the messages it names.
+Prepared runs name a goal, the scripts and what to look for. The first one always only listens and reads. A run combines three scripts. Any scenario works with any emulation script that sends the messages it names.
 
 | Script | Task |
 |---|---|
@@ -39,7 +39,7 @@ python -m venv .venv
 .venv/Scripts/python -m ecu_loop.server
 ```
 
-The browser opens with the last used project and a virtual ECU. *First contact* on the Main page leads from the cable to the fault memory. A real bus
+The browser opens with the last used project and a virtual ECU. The first prepared run on the Main page identifies the ECU without writing. A real bus
 (SLCAN adapter, for example CANable) always starts with listening. See [docs/bench.md](docs/bench.md).
 
 | Access | What the app may send |
@@ -62,7 +62,7 @@ are blocked for everybody.
 
 ## Your own ECU
 
-A profile is a folder with `profile.json` (variants, DIDs, trouble codes, routines, checks; optional `known_frames`, `pins`, `tips`, `default_run`), `start.dbc` and scripts in `scripts/emulation`, `scripts/scenario` and `scripts/diagnostic`.
+A profile is a folder with `profile.json` (variants, DIDs, trouble codes, routines, checks; optional `known_frames`, `pins`, `tips`, `default_run`, `plan`), `start.dbc` and scripts in `scripts/emulation`, `scripts/scenario` and `scripts/diagnostic`.
 A project starts as a copy of them and then has its own DBC, scripts, findings and runs.
 Copy `profiles/demo` to `private/profiles/<id>`; `private/` is ignored by Git. `tools/build_catalogue.py` builds a profile
 from ODX/MCD databases you already have, see [docs/extraction.md](docs/extraction.md).

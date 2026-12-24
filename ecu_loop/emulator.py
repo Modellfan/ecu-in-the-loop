@@ -167,15 +167,57 @@ class Net:
 
 
 def load_script(path):
-    source = Path(path).read_text(encoding="utf-8")
+    return parse_script(Path(path).read_text(encoding="utf-8"), path)
+
+
+def parse_script(source, path):
     module = types.ModuleType(Path(path).stem)
     module.__file__ = str(path)
     exec(compile(source, str(path), "exec"), module.__dict__)
     tasks = [f for f in vars(module).values() if callable(f) and hasattr(f, "every_ms")]
-    if not tasks:
+    if not tasks and not hasattr(module, "start"):
         raise ValueError("The script has no function with @every(...)")
     return types.SimpleNamespace(module=module, source=source, tasks=tasks, name=Path(path).stem,
                                  duration=float(getattr(module, "DURATION", 20)), sha256=hashlib.sha256(source.encode()).hexdigest())
+
+
+SILENT = '''"""Sends nothing. The ECU is only listened to and asked, so read access is enough."""
+from ecu_loop.emulator import every
+
+DURATION = float("inf")
+
+
+@every(100)
+def nothing(net):
+    pass
+'''
+
+
+def preview(kind, script, db, points=160):
+    """What a script will do, for drawing it. Runs it against a bus that goes nowhere."""
+    net = Net(types.SimpleNamespace(session=None, send=lambda *a, **k: None), db, 0, script.name)
+    duration = script.duration if math.isfinite(script.duration) else None
+    out = {"name": script.name, "about": (script.module.__doc__ or "").strip(), "duration_s": duration, "tasks": [], "curves": {}, "off": {}}
+    for f in script.tasks:
+        before = set(net.messages)
+        if kind == "emulation":
+            net._function = f.__name__
+            f(net)
+        out["tasks"].append({"name": f.__name__, "every_ms": f.every_ms, "messages": sorted(net.messages - before)})
+    if kind == "scenario":
+        if setup := getattr(script.module, "setup", None):
+            setup(net)
+        for i in range(points + 1):
+            net.t = (duration or 20) * i / points
+            for f in script.tasks:
+                f(net)
+            for key, value in net.scenario.items():
+                out["curves"].setdefault(key, []).append([round(net.t, 3), float(value)])
+            for name in net.off:
+                out["off"].setdefault(name, []).append(round(net.t, 3))
+    if kind == "diagnostic":
+        out["start"], out["finish"] = hasattr(script.module, "start"), hasattr(script.module, "finish")
+    return out
 
 
 def manual_script(db):

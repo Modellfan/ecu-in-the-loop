@@ -8,7 +8,7 @@ import time
 PAUSE = 0.1  # s between requests
 
 
-def listen(bus, db, seconds, expected=()):
+def listen(bus, db, seconds, expected=(), wait=time.sleep):
     """Collects what others send. We send nothing in this time."""
     seen = {}
 
@@ -17,7 +17,7 @@ def listen(bus, db, seconds, expected=()):
             seen.setdefault((frame.can_id, frame.ext), []).append(frame.t)
     stop = bus.listen(note)
     try:
-        time.sleep(seconds)
+        wait(seconds)
     finally:
         stop()
     known = {(int(e["id"], 16), bool(e.get("ext"))): e for e in expected}

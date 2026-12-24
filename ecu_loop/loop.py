@@ -8,18 +8,21 @@ from .emulator import Emulator, idle
 
 
 class LoopRun:
-    def __init__(self, bus, diagnostics, profile, db, rev, script, actor, note="", *, scenario=None, diagnostic=None, allowed=(), ended=None):
+    def __init__(self, bus, diagnostics, profile, db, rev, script, actor, note="", *, scenario=None, diagnostic=None, allowed=(), ended=None, tools=None, step=None):
         self.bus, self.diag, self.checks = bus, diagnostics, [c for c in profile.data.get("checks", []) if profile.did(c["did"])]
         self.actor, self.rev, self.script, self.scenario, self.diagnostic = actor, rev, script, scenario, diagnostic
         self.emulator = Emulator(bus, db, rev, script, scenario)
-        duration = self.emulator.duration
+        self.tools = tools
+        duration = self.emulator.duration = min(self.emulator.duration, float(getattr(diagnostic.module, "DURATION", math.inf)) if diagnostic else math.inf)
         self._report = {"state": "running", "actor": actor, "note": note, "script": script.name, "script_sha256": script.sha256,
                         "scenario": scenario and scenario.name, "diagnostic": diagnostic and diagnostic.name, "writes": sorted(allowed),
                         "dbc_rev": rev, "duration_s": duration if math.isfinite(duration) else None, "progress": 0.0, "t": 0.0, "held": False,
+                        "step": step, "activity": None, "timeline": [], "listen": None, "identify": None,
                         "overrides": {}, "muted": [], "checks": [], "faults": None, "dtcs": None, "simulated": bus.adapter.simulated}
         self._results = {}
         self._owner = {}
         self._first = None
+        self._states = {}
         self._stop = threading.Event()
         self._ended = ended
         self._runner = diagnostic and DiagRunner(diagnostic, Diag(self, allowed), self._stop.is_set)
@@ -86,13 +89,35 @@ class LoopRun:
             db = net._db
             self.set_signals("system", {k: idle(db.get_message_by_name(k.partition(".")[0]).get_signal_by_name(k.partition(".")[2])) for k in keys})
 
+    @property
+    def stopping(self):
+        return self._stop.is_set()
+
+    def wait(self, seconds):
+        self._stop.wait(seconds)
+
+    def activity(self, text):
+        self._report["activity"] = text
+
+    def publish(self, key, value):
+        self._report[key] = value
+
     # Called by the diagnostic script ------------------------------------------
     def faults_read(self, answer):
         if answer["result"] != "positive":
             return
         now = {d["code"]: d for d in answer["dtcs"]}
+        states = {c: "active" if d["active"] else "stored" for c, d in now.items()}
         if self._first is None:
             self._first = now
+        else:  # which code changed when, and what was switched off or changed by the scenario at that moment
+            net = self.emulator.net
+            for code in sorted(states.keys() | self._states.keys()):
+                if states.get(code) != self._states.get(code):
+                    d = now.get(code) or self._known[code]
+                    self._report["timeline"].append({"t": round(net.t, 1), "code": code, "sae": d.get("sae"), "text": d.get("text"), "state": states.get(code, "gone"),
+                                                     "off": sorted(net.muted | net.off), "scenario": {k: round(float(v), 2) for k, v in net.scenario.items()}})
+        self._states, self._known = states, getattr(self, "_known", {}) | now
         first = self._first
         self._report["faults"] = {"t": answer["t"], "first": list(first.values()), "now": list(now.values())}
         self._report["dtcs"] = {"new": [now[c] for c in now.keys() - first.keys()], "gone": [first[c] for c in first.keys() - now.keys()],
@@ -107,6 +132,7 @@ class LoopRun:
         try:
             if self._runner:
                 self._runner.hook("start")
+            self.activity(None)
             self.emulator.start()
             while self.emulator.running and not self._stop.wait(0.02):
                 if self._runner:
@@ -121,7 +147,7 @@ class LoopRun:
             self.emulator.stop()
             net = self.emulator.net
             wanted = {k.partition(".")[0] for k in net.scenario} | net.off
-            final = self.report | {"state": state, "error": error, "held": False, "timing": self.emulator.timing, "not_sent": sorted(wanted - net.messages)}
+            final = self.report | {"state": state, "error": error, "held": False, "activity": None, "timing": self.emulator.timing, "not_sent": sorted(wanted - net.messages)}
             if state == "done":
                 final["progress"] = 1.0
             self.log(self.actor, "run_end", **final)

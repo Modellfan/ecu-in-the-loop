@@ -170,7 +170,7 @@ def test_old_workspace_is_taken_over(app, tmp_path):
     base.mkdir(parents=True)
     (base / "mine.py").write_text("x = 1", encoding="utf-8")
     old = App(tmp_path / "old", [app.profiles["demo"].parent])
-    assert [s["name"] for s in old.scripts()["emulation"]] == ["manual", "mine", "vehicle"] and old.scripts()["scenario"] and (base / "mine.py").exists()
+    assert [s["name"] for s in old.scripts()["emulation"]] == ["silent", "manual", "mine", "vehicle"] and old.scripts()["scenario"] and (base / "mine.py").exists()
     old.close()
 
 
@@ -179,3 +179,87 @@ def test_open_tab_survives_a_restart(app):
     c = TestClient(create(app, "new", "agent", [digest("old")]))
     code = lambda t: c.get("/api/state", headers={"X-Token": t}).status_code
     assert (code("old"), code("new"), code("other"), code(digest("old"))) == (200, 200, 401, 401)
+
+
+QUICK_IDENTIFY = """
+DURATION = 0
+def start(diag):
+    diag.listen(0.2)
+    if diag.identify():
+        diag.read_group("Coding")
+"""
+
+
+def test_identify_run_needs_only_read_access_and_never_writes(app):
+    app.connect("human", "demo", mode="listen")
+    app.save_script("human", "who", QUICK_IDENTIFY, "diagnostic")
+    with pytest.raises(PermissionError, match="read access"):
+        app.start_loop("human", "silent", diagnostic="who")
+    app.connect("human", "demo", mode="read")
+    app.start_loop("human", "silent", diagnostic="who", step="identify")
+    report = finish(app)
+    assert report["state"] == "done", report["error"]
+    assert report["identify"]["variant"] == "DEMO_001" and report["listen"]["seconds"] == 0.2 and report["dtcs"] is not None
+    frames = [bytes.fromhex(f["data"].replace(" ", "")) for f in app.store.rows(report["session"], "frames") if f["sender"] != "ecu (simulated)"]
+    assert {f[1] for f in frames if f[0] >> 4 == 0} == {0x22, 0x19}
+    entry = next(x for x in app.store.list() if x["id"] == report["session"])
+    assert entry["readings"][0]["group"] == "Coding" and entry["meta"]["step"] == "identify"
+
+
+def test_silence_ends_the_identify_run_after_one_request(app):
+    app.save_script("human", "who", QUICK_IDENTIFY, "diagnostic")
+    app.bus.adapter.rx = -1
+    app.diag.timeout = 0.2
+    app.start_loop("human", "silent", diagnostic="who")
+    report = finish(app)
+    assert report["identify"]["reachable"] is False and report["dtcs"] is None
+    assert len(app.store.rows(report["session"], "uds")) == 1
+
+
+def test_stop_interrupts_listening(app):
+    app.start_loop("human", "silent", diagnostic="identify")
+    assert wait_for(lambda: app.run.report["activity"] == "Listening for 10 s")
+    app.run.stop()
+    assert finish(app, 3)["state"] == "stopped"
+
+
+def test_silent_cannot_be_replaced(app):
+    with pytest.raises(ValueError):
+        app.save_script("human", "silent", SCENARIO)
+
+
+def test_timeline_names_the_missing_message(app):
+    source = SCENARIO.replace("1.5\n", "3\n").replace('net.set("Motion.Speed", net.ramp((0, 0), (1.5, 150)))', 'net.sending("Drive", not 0.5 < net.t < 2)')
+    app.save_script("human", "gap", source, "scenario")
+    app.save_script("human", "fast", DIAG.replace("diag.read(\"0xF190\")", "diag.faults()").replace('diag.note("begin")', "pass"), "diagnostic")
+    app.start_loop("human", "vehicle", scenario="gap", diagnostic="fast")
+    line = [x for x in finish(app)["timeline"] if x["sae"] == "U0100"]
+    active = next(x for x in line if x["state"] == "active" and x["off"])
+    assert active["off"] == ["Drive"] and 0.9 < active["t"] < 1.7
+    assert line[-1]["state"] == "stored" and line[-1]["off"] == []
+
+
+def test_prepared_runs_fill_the_setup(client, app):
+    plan = client.get("/api/plan", headers=client.agent).json()
+    assert plan[0]["id"] == app.setup["step"] == "identify" and app.setup["emulation"] == "silent"
+    s = client.patch("/api/project", json={"step": "message_dropout"}, headers=client.human).json()["setup"]
+    assert (s["step"], s["emulation"], s["scenario"]) == ("message_dropout", "vehicle", "message_dropout")
+    show = client.get("/api/preview", headers=client.human).json()
+    assert show["scenario"]["off"]["Drive"][0] == pytest.approx(3, abs=0.1) and {"name": "motion", "every_ms": 100, "messages": ["Motion"]} in show["emulation"]["tasks"]
+    assert client.patch("/api/project", json={"scenario": "speed_ramp"}, headers=client.human).json()["setup"]["step"] is None
+    assert max(p[1] for p in client.get("/api/preview", headers=client.human).json()["scenario"]["curves"]["Drive.MotorSpeed"]) == 6000
+    assert client.patch("/api/project", json={"step": "nope"}, headers=client.human).status_code == 404
+
+
+def test_agent_can_prepare_runs(client, app):
+    step = {"id": "mine", "title": "Mine", "emulation": "vehicle", "scenario": "speed_ramp"}
+    assert client.put("/api/plan", json=[step | {"scenario": "nope"}], headers=client.agent).status_code == 404
+    assert client.put("/api/plan", json=[step, step], headers=client.agent).status_code == 400
+    assert client.put("/api/plan", json=[step], headers=client.agent).status_code == 200
+    assert [s["id"] for s in app.plan] == ["mine"]
+
+
+def test_preview_shows_a_broken_script_instead_of_failing(client, app):
+    app.save_script("human", "bad", SCENARIO.replace("Motion.Speed", "Motion.Nope"), "scenario")
+    app.configure("human", scenario="bad")
+    assert "Motion.Nope" in client.get("/api/preview", headers=client.human).json()["scenario"]["error"]

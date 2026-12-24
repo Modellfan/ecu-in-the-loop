@@ -55,9 +55,21 @@ class Commit(BaseModel):
 
 
 class Setup(BaseModel):
+    step: str | None = None
     emulation: str | None = None
     scenario: str | None = None
     diagnostic: str | None = None
+
+
+class Step(BaseModel):
+    id: str
+    title: str
+    goal: str = ""
+    look: str = ""
+    hint: str = ""
+    emulation: str
+    scenario: str | None = None
+    diagnostic: str | None = "standard"
 
 
 class Project(BaseModel):
@@ -79,6 +91,7 @@ class Start(BaseModel):
     scenario: str | None = None
     diagnostic: str | None = "standard"
     confirmed: bool = False
+    step: str | None = None
     dbc_rev: int | None = None
     note: str = ""
 
@@ -189,6 +202,18 @@ def create(app, human_token, agent_token, earlier=()):
         app.configure(who, **body.model_dump(exclude_unset=True))
         return app.state()
 
+    @api.get("/api/plan")
+    def plan(_=Depends(actor)):
+        return app.plan
+
+    @api.put("/api/plan")
+    def plan_save(body: list[Step], who=Depends(actor)):
+        return app.save_plan(who, [s.model_dump() for s in body])
+
+    @api.get("/api/preview")
+    def preview(_=Depends(actor)):
+        return app.preview()
+
     @api.get("/api/answers")
     def answers(_=Depends(actor)):
         return app.answers
@@ -262,7 +287,7 @@ def create(app, human_token, agent_token, earlier=()):
 
     @api.post("/api/loop")
     def loop(body: Start, who=Depends(actor)):
-        return app.start_loop(who, body.script, body.dbc_rev, body.note, scenario=body.scenario, diagnostic=body.diagnostic, confirmed=body.confirmed)
+        return app.start_loop(who, body.script, body.dbc_rev, body.note, scenario=body.scenario, diagnostic=body.diagnostic, confirmed=body.confirmed, step=body.step)
 
     @api.get("/api/loop")
     def loop_state(_=Depends(actor)):

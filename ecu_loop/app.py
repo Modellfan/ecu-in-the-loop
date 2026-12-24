@@ -4,14 +4,15 @@ import re
 import shutil
 import threading
 import time
+import types
 from pathlib import Path
 
 from . import bench
-from .diag_script import STANDARD, writes
+from .diag_script import IDENTIFY, STANDARD, writes
 from .bus import MODES, Bus, SlcanAdapter
 from .dbc_store import DbcStore
 from .diagnostics import Diagnostics
-from .emulator import load_script, manual_script
+from .emulator import SILENT, load_script, manual_script, parse_script, preview
 from .findings import Findings
 from .loop import LoopRun
 from .profile import Profile
@@ -20,7 +21,11 @@ from .sim_ecu import SimAdapter
 
 ROOT = Path(__file__).resolve().parent.parent
 KINDS = ("emulation", "scenario", "diagnostic")  # what a run is made of
-START = {"emulation": "manual", "scenario": None, "diagnostic": "standard", "port": None}
+IDENTIFY_STEP = {"id": "identify", "title": "Identify the ECU", "emulation": "silent", "scenario": None, "diagnostic": "identify",
+                 "goal": "Find out which ECU and variant this is, what it sends on its own and which faults it has stored.",
+                 "look": "Variant, part number, coding, and the messages it sends unasked.", "hint": "Listens for 10 s, then only reads. Nothing is written."}
+BUILTIN = {("diagnostic", "standard"): STANDARD, ("diagnostic", "identify"): IDENTIFY}
+START = {"step": None, "emulation": "manual", "scenario": None, "diagnostic": "standard", "port": None}
 
 
 class App:
@@ -52,7 +57,40 @@ class App:
     @property
     def setup(self):
         """What the next run uses, and the interface the project was last used with."""
-        return START | {"emulation": self.profile.data.get("default_run") or START["emulation"]} | self.projects[self.project].get("setup", {})
+        saved = self.projects[self.project].get("setup", {})
+        first = {k: self.plan[0][k] for k in KINDS} | {"step": self.plan[0]["id"]} if self.plan and "emulation" not in saved else {}
+        return START | {"emulation": self.profile.data.get("default_run") or START["emulation"]} | first | saved
+
+    @property
+    def plan(self):
+        """Prepared runs. They come with the ECU definitions until the project has its own list."""
+        path = self.workspace / self.project / "plan.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else self.profile.data.get("plan") or [IDENTIFY_STEP]
+
+    def save_plan(self, actor, steps):
+        db, seen = self.dbc.load()[1], set()
+        for s in steps:
+            if not re.fullmatch(r"[a-z0-9_]{1,60}", s["id"]) or s["id"] in seen or not s["title"].strip():
+                raise ValueError(f"Step {s['id']}: needs a title and its own id with lowercase letters, digits and _")
+            seen.add(s["id"])
+            for kind in KINDS:
+                if s[kind] or kind == "emulation":
+                    self._load(kind, s[kind] or "", db)
+        (self.workspace / self.project / "plan.json").write_text(json.dumps(steps, ensure_ascii=False, indent=1), encoding="utf-8")
+        self.session.event(actor, "plan_saved", steps=[s["id"] for s in steps])
+        return steps
+
+    def preview(self):
+        """What the chosen scripts will do. A script with an error says so instead of blocking the page."""
+        rev, db = self.dbc.load()
+        out = {}
+        for kind in KINDS:
+            if name := self.setup[kind]:
+                try:
+                    out[kind] = preview(kind, self._load(kind, name, db), db)
+                except Exception as exc:
+                    out[kind] = {"name": name, "error": f"{type(exc).__name__}: {exc}"}
+        return out | {"messages": len(db.messages)}
 
     def _save_project(self, project, **setup):
         p = self.projects[project]
@@ -62,6 +100,13 @@ class App:
         path.write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
 
     def configure(self, actor, **setup):
+        if step := setup.get("step"):
+            found = next((s for s in self.plan if s["id"] == step), None)
+            if not found:
+                raise KeyError(f"prepared run {step}")
+            setup = {k: found[k] for k in KINDS} | {"step": step}
+        else:
+            setup["step"] = None  # own combination
         for kind in KINDS:
             if setup.get(kind):
                 self._load(kind, setup[kind], self.dbc.load()[1])
@@ -110,11 +155,12 @@ class App:
                 old = base / "runs"  # versions before scenarios: one folder with emulation scripts
                 if old.exists():
                     shutil.copytree(old, self._scripts / "emulation", ignore=shutil.ignore_patterns("__pycache__"))
-                for path in sorted((profile.folder / "scripts").glob("*/*.py")):
-                    target = self._scripts / path.parent.name / path.name
-                    if not target.exists():
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(path, target)
+            # scripts that came with the ECU definitions later are added, existing ones stay as they are
+            for path in sorted((profile.folder / "scripts").glob("*/*.py")):
+                target = self._scripts / path.parent.name / path.name
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(path, target)
             self.store = SessionStore(base / "sessions")
             self.findings = Findings(base / "findings.jsonl", profile.data.get("findings", []))
             try:
@@ -142,11 +188,11 @@ class App:
             raise ValueError("The active run writes its own log")
         return self._new_log(actor, note)
 
-    def _new_log(self, actor, note="", number=None):
+    def _new_log(self, actor, note="", number=None, step=None):
         with self._logs:
             old = self.session
             self.session = Session(self.store.folder, {
-                "project": self.project, "number": number, "profile": self.profile.id, "variant": self.profile.variant, "adapter": self.bus.adapter.name,
+                "project": self.project, "number": number, "step": step, "profile": self.profile.id, "variant": self.profile.variant, "adapter": self.bus.adapter.name,
                 "simulated": self.bus.adapter.simulated, "mode": self.bus.mode, "actor": actor, "note": note,
                 "dbc_rev": self.dbc.history()[-1]["rev"]})
             self.bus.session = self.session
@@ -283,9 +329,11 @@ class App:
         path = self._script(kind, name)
         if not path.exists() and (kind, name) == ("emulation", "manual"):
             return manual_script(db)
-        if not path.exists() and (kind, name) == ("diagnostic", "standard"):
+        if (kind, name) == ("emulation", "silent"):
+            return parse_script(SILENT, "silent.py")
+        if not path.exists() and (kind, name) in BUILTIN:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(STANDARD, encoding="utf-8")
+            path.write_text(BUILTIN[kind, name], encoding="utf-8")
         if not path.exists():
             raise KeyError(f"{kind} script {name}")
         return load_script(path)
@@ -293,13 +341,15 @@ class App:
     def scripts(self):
         """All scripts of the project by kind. `builtin` ones are generated and cannot be edited."""
         out = {k: [{"name": p.stem, "source": p.read_text(encoding="utf-8")} for p in sorted((self._scripts / k).glob("*.py"))] for k in KINDS}
-        for kind, name, source in (("emulation", "manual", manual_script(self.dbc.load()[1]).source), ("diagnostic", "standard", STANDARD)):
+        for kind, name, source in (("emulation", "manual", manual_script(self.dbc.load()[1]).source), ("emulation", "silent", SILENT), *((k, n, s) for (k, n), s in BUILTIN.items())):
             if not any(s["name"] == name for s in out[kind]):
                 out[kind].insert(0, {"name": name, "source": source, "builtin": kind == "emulation"})
         return out
 
     def save_script(self, actor, name, source, kind="emulation"):
         path = self._script(kind, name)
+        if (kind, name) == ("emulation", "silent"):
+            raise ValueError("silent always sends nothing, please choose another name")
         compile(source, path.name, "exec")
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
@@ -334,27 +384,51 @@ class App:
             if not self._screens and self.run and self.run.running:
                 self.run.human_left()
 
-    def start_loop(self, actor, name, rev=None, note="", *, scenario=None, diagnostic="standard", confirmed=False):
+    def start_loop(self, actor, name, rev=None, note="", *, scenario=None, diagnostic="standard", confirmed=False, step=None):
         """`confirmed`: the human has seen and allowed the writing requests the diagnostic script declares."""
         with self.lock:
             if self.run and self.run.running:
                 raise ValueError("A run is already active")
             self._check_agent(actor)
-            if self.bus.mode != "full":
-                raise PermissionError("Runs need a connection with full access")
+            if name != "silent" and self.bus.mode != "full":
+                raise PermissionError("Runs that send messages need a connection with full access")
+            if diagnostic and self.bus.mode == "listen":
+                raise PermissionError("Asking the ECU needs a connection with read access")
             rev, db = self.dbc.load(rev)
             parts = {k: self._load(k, n, db) if n else None for k, n in zip(KINDS, (name, scenario, diagnostic))}
             allowed = writes(parts["diagnostic"]) if parts["diagnostic"] else []
             if allowed and not (confirmed and actor == "human"):
                 raise PermissionError(f"The diagnostic script {diagnostic} changes the ECU ({', '.join(allowed)}). The human has to confirm that when starting the run.")
+            if allowed and self.bus.mode != "full":
+                raise PermissionError("Writing needs a connection with full access")
             number = self.store.next_number()
-            self._new_log(actor, note, number)
+            self._new_log(actor, note, number, step)
             self.run = LoopRun(self.bus, self.diag, self.profile, db, rev, parts["emulation"], actor, note, scenario=parts["scenario"],
-                               diagnostic=parts["diagnostic"], allowed=allowed, ended=lambda: self._new_log("human"))
+                               diagnostic=parts["diagnostic"], allowed=allowed, ended=lambda: self._new_log("human"),
+                               tools=self._run_tools(), step=step)
             self.run._report["number"] = number
             self.run._report["session"] = self.session.id
             self.run.start()
             return self.run.report
+
+    def _run_tools(self):
+        """What diagnostic scripts may use beyond single requests."""
+        who = "diagnostic script"
+
+        def identify():
+            found = bench.identify(self.diag, who)
+            if found["variant"]:
+                self.select_variant(who, found["variant"])
+            faults = self.diag.read_dtcs(who) if found["reachable"] else None
+            found["findings"] = self._bench_findings(who, {"simulated": self.bus.adapter.simulated, "identify": found, "dtcs": faults, "session": self.session.id})
+            return found, faults
+
+        def read(did):
+            r = self.diag.read_did(who, did)
+            self.answers[r["request"].replace(" ", "")] = r
+            return r
+        return types.SimpleNamespace(identify=identify, read=read, keep=lambda group, since: self.reading(who, group, since),
+                                     listen=lambda seconds, wait: bench.listen(self.bus, self.dbc.load()[1], seconds, self.profile.data.get("known_frames", []), wait))
 
     def hold(self, actor, on):
         with self.lock:

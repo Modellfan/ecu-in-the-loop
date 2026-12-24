@@ -1,6 +1,6 @@
 # First contact on the test bench
 
-Open *Project*, choose the interface, then follow *First contact* on the *Main* page. Nothing is written to the ECU.
+Open *Project*, choose the interface, then start the prepared run *Identify the ECU* on the *Main* page. Nothing is written to the ECU.
 
 ## Before you connect
 
