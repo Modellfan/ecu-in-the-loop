@@ -1,0 +1,26 @@
+VERSION "demo start"
+
+NS_ :
+
+BS_:
+
+BU_: Vehicle Demo
+
+BO_ 256 Drive: 8 Vehicle
+ SG_ Drive_CRC : 0|8@1+ (1,0) [0|255] "" Demo
+ SG_ Drive_BZ : 8|4@1+ (1,0) [0|15] "" Demo
+ SG_ MotorSpeed : 16|16@1+ (0.5,0) [0|16383] "rpm" Demo
+
+BO_ 257 Motion: 8 Vehicle
+ SG_ Speed : 0|16@1+ (0.01,0) [0|655.35] "km/h" Demo
+
+BO_ 768 Mode: 8 Vehicle
+ SG_ DriveMode : 0|4@1+ (1,0) [0|15] "" Demo
+
+CM_ SG_ 256 MotorSpeed "Hypothesis: factor 0.5. Wrong on purpose, the loop is meant to show it.";
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 10000;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_ "GenMsgCycleTime" BO_ 256 10;
+BA_ "GenMsgCycleTime" BO_ 257 100;
+BA_ "GenMsgCycleTime" BO_ 768 1000;
+VAL_ 768 DriveMode 0 "Comfort" 1 "Sport" ;

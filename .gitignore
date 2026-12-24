@@ -1,0 +1,22 @@
+# Vendor data, extracts and sessions stay local (see docs/data-policy.md)
+/private/
+/sessions/
+*.db
+*.key
+*.dix*
+*.kix*
+*.odx*
+*.pdx
+*.jar
+*.sav*
+*.asc
+*.blf
+*.sqlite*
+*.zip
+*.gz
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+/.claude/*
+!/.claude/skills/

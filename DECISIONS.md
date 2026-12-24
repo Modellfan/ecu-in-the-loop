@@ -1,0 +1,33 @@
+# Decisions
+
+"Owner" means decided by the owner of the repository. "Proposed" means chosen during development and open to objection.
+
+### DEC-001 – Local Python backend with a web app
+Owner, 2026-12. A backend on the PC owns the CAN adapter and the timing, the PWA is only the view. Alternative: Web Serial in the browser,
+rejected because timers in background tabs are throttled and agents would have no access. Consequence: Python must be installed.
+
+### DEC-002 – One interface for humans and agents
+Owner, 2026-12. The MCP server calls the same HTTP API as the web app. Roles differ by token. Everything is logged with its actor.
+
+### DEC-003 – Agents need approval
+Owner, 2026-12. Writing UDS services: approval for each request. Transmitting on a real bus: approval once per connection.
+The simulation needs none for the bus.
+
+### DEC-004 – Idle values when the user interface disappears
+Owner, 2026-12. Signals set by hand return to idle, messages keep running. A stopped bus would only produce timeouts. Grace period of 3 s: proposed.
+
+### DEC-005 – Rust only for extraction, patch instead of fork
+Proposed. mcd-diag-rs is pinned to a commit, our changes are a patch file. Consequence: the patch has to be adapted when the pin moves.
+
+### DEC-006 – Findings are append-only
+Owner (goal), proposed (form). Contradicting statements stay side by side with source and confidence. Reviews are added, nothing is edited.
+
+### DEC-007 – No manufacturer data, checked with allow lists
+Owner, 2026-12. See `docs/data-policy.md`. Allow lists fail safe when new file types appear.
+
+### DEC-008 – Run scripts are Python
+Proposed. Ramps, state and checksums need a language, and agents write it well. Consequence: scripts have the rights of the app, and the export
+to a microcontroller (REQ-013) needs a defined subset or generated code.
+
+### DEC-009 – GPL-3.0
+Proposed, same license as the owner's other public projects.

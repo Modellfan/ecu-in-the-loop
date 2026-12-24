@@ -1,0 +1,244 @@
+{
+ "id": "demo",
+ "name": "Demo sound module (fictional)",
+ "transport": {
+  "request_id": "0x700",
+  "response_id": "0x708",
+  "extended": false,
+  "bitrate": 500000,
+  "status": "simulated"
+ },
+ "variants": [
+  {
+   "id": "DEMO_001",
+   "name": "Demo 001"
+  }
+ ],
+ "dids": [
+  {
+   "id": "0xF190",
+   "name": "Vehicle identification",
+   "fields": [
+    {
+     "name": "Identifier",
+     "kind": "ascii",
+     "length": 88
+    }
+   ],
+   "status": "simulated",
+   "group": "Identification"
+  },
+  {
+   "id": "0xF189",
+   "name": "Software version",
+   "fields": [
+    {
+     "name": "Version",
+     "kind": "ascii",
+     "length": 32
+    }
+   ],
+   "status": "simulated",
+   "group": "Identification"
+  },
+  {
+   "id": "0x2001",
+   "name": "Motor speed",
+   "fields": [
+    {
+     "name": "Motor speed",
+     "byte": 0,
+     "length": 16,
+     "factor": 1,
+     "unit": "rpm",
+     "status": "simulated"
+    }
+   ],
+   "status": "simulated",
+   "group": "Measurements"
+  },
+  {
+   "id": "0x2002",
+   "name": "Vehicle speed",
+   "fields": [
+    {
+     "name": "Vehicle speed",
+     "byte": 0,
+     "length": 16,
+     "factor": 0.1,
+     "unit": "km/h",
+     "status": "simulated"
+    }
+   ],
+   "status": "simulated",
+   "group": "Measurements"
+  },
+  {
+   "id": "0x2003",
+   "name": "Drive mode",
+   "fields": [
+    {
+     "name": "Drive mode",
+     "byte": 0,
+     "length": 8,
+     "choices": {
+      "0": "Comfort",
+      "1": "Sport"
+     },
+     "status": "simulated"
+    }
+   ],
+   "status": "simulated",
+   "group": "Measurements"
+  },
+  {
+   "id": "0x2004",
+   "name": "Temperature",
+   "fields": [
+    {
+     "name": "Output stage",
+     "byte": 0,
+     "length": 8,
+     "offset": -40,
+     "unit": "°C",
+     "status": "simulated"
+    }
+   ],
+   "status": "simulated",
+   "group": "Measurements"
+  },
+  {
+   "id": "0x0600",
+   "name": "Coding",
+   "fields": [
+    {
+     "name": "Coding value",
+     "kind": "hex",
+     "length": 16
+    }
+   ],
+   "status": "simulated",
+   "group": "Coding",
+   "writable": true
+  }
+ ],
+ "dtcs": [
+  {
+   "wire": "0xC10000",
+   "sae": "U0100",
+   "text": "Powertrain message missing",
+   "status": "simulated"
+  },
+  {
+   "wire": "0xC12100",
+   "sae": "U0121",
+   "text": "Speed message missing",
+   "status": "simulated"
+  }
+ ],
+ "routines": [
+  {
+   "id": "0x0205",
+   "name": "Loudspeaker test",
+   "actions": [
+    {
+     "label": "Start",
+     "request": "31 01 02 05",
+     "fields": []
+    },
+    {
+     "label": "Stop",
+     "request": "31 02 02 05",
+     "fields": []
+    },
+    {
+     "label": "Result",
+     "request": "31 03 02 05",
+     "fields": []
+    }
+   ],
+   "status": "simulated"
+  }
+ ],
+ "checks": [
+  {
+   "signal": "Drive.MotorSpeed",
+   "did": "0x2001",
+   "field": "Motor speed",
+   "tolerance": 2
+  },
+  {
+   "signal": "Motion.Speed",
+   "did": "0x2002",
+   "field": "Vehicle speed",
+   "tolerance": 0.11
+  },
+  {
+   "signal": "Mode.DriveMode",
+   "did": "0x2003",
+   "field": "Drive mode",
+   "tolerance": 0
+  }
+ ],
+ "simulation": {
+  "dbc": "truth.dbc",
+  "dids": {
+   "0xF190": {
+    "hex": "44454d4f2d4543552d3031"
+   },
+   "0xF189": {
+    "hex": "30313030"
+   },
+   "0x2001": {
+    "Motor speed": "Drive.MotorSpeed"
+   },
+   "0x2002": {
+    "Vehicle speed": "Motion.Speed"
+   },
+   "0x2003": {
+    "Drive mode": "Mode.DriveMode"
+   },
+   "0x2004": {
+    "hex": "48"
+   },
+   "0x0600": {
+    "hex": "0001"
+   }
+  },
+  "timeouts": [
+   {
+    "message": "Drive",
+    "ms": 500,
+    "dtc": "0xC10000"
+   },
+   {
+    "message": "Motion",
+    "ms": 1500,
+    "dtc": "0xC12100"
+   }
+  ]
+ },
+ "findings": [
+  {
+   "topic": "device",
+   "statement": "This ECU is fictional. It only shows how the tool works.",
+   "source": {
+    "kind": "person",
+    "ref": "profiles/demo/profile.json"
+   },
+   "confidence": "high",
+   "simulated": true
+  },
+  {
+   "topic": "signal.Drive.MotorSpeed.factor",
+   "statement": "The factor of Drive.MotorSpeed is 0.5. A run on the Loop page puts this to the test.",
+   "value": "0.5",
+   "source": {
+    "kind": "dbc",
+    "ref": "start.dbc, SG_ MotorSpeed"
+   },
+   "confidence": "low",
+   "simulated": true
+  }
+ ]
+}

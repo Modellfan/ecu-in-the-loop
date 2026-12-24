@@ -1,0 +1,271 @@
+diff --git a/crates/mcd-cli/src/main.rs b/crates/mcd-cli/src/main.rs
+index ba1f82b..4035030 100644
+--- a/crates/mcd-cli/src/main.rs
++++ b/crates/mcd-cli/src/main.rs
+@@ -10,7 +10,7 @@ use mimalloc::MiMalloc;
+ use rayon::prelude::*;
+ 
+ use mcd_extract::{ExtractOptions, ExtractPhase};
+-use mcd_objects::{load_object, print_value};
++use mcd_objects::{load_object, print_value, Value};
+ 
+ #[global_allocator]
+ static GLOBAL: MiMalloc = MiMalloc;
+@@ -59,6 +59,15 @@ enum Command {
+         #[arg(short, long)]
+         out: Option<PathBuf>,
+     },
++    /// Dump every object of one pool as JSON lines: `{"id", "hash", "value"}`
++    /// or `{"id", "hash", "error"}`.
++    DumpJson {
++        /// Path to a pool `.db` file.
++        pool: PathBuf,
++        /// Write to this file instead of stdout.
++        #[arg(short, long)]
++        out: Option<PathBuf>,
++    },
+     /// Debug: dump named objects of one pool as indented text.
+     DumpObjects {
+         /// Path to a pool `.db` file.
+@@ -98,6 +107,7 @@ fn main() -> Result<()> {
+             }
+         }
+         Command::DumpPool { pool, out } => cmd_dump_pool(&pool, out.as_deref())?,
++        Command::DumpJson { pool, out } => cmd_dump_json(&pool, out.as_deref())?,
+         Command::DumpObjects { pool, objects, out } => {
+             cmd_dump_objects(&pool, &objects, out.as_deref())?
+         }
+@@ -182,6 +192,47 @@ fn cmd_dump_pool(pool_path: &Path, out: Option<&Path>) -> Result<()> {
+     emit(&chunks.concat(), out)
+ }
+ 
++fn cmd_dump_json(pool_path: &Path, out: Option<&Path>) -> Result<()> {
++    let (pool, strings, _) = open_pool(pool_path)?;
++    let mut hashes: Vec<u32> = pool.hashes().collect();
++    hashes.sort_unstable();
++    let lines: Vec<String> = hashes
++        .par_iter()
++        .filter_map(|&hash| {
++            let parsed = match pool.object(hash)? {
++                Ok(bytes) => load_object(&bytes, &strings).map_err(|e| e.to_string()),
++                Err(e) => Err(e.to_string()),
++            };
++            let mut line = serde_json::json!({ "id": strings.ascii(hash), "hash": hash });
++            match parsed {
++                Ok(value) => line["value"] = to_json(&value),
++                Err(e) => line["error"] = e.into(),
++            }
++            Some(format!("{line}\n"))
++        })
++        .collect();
++    emit(&lines.concat(), out)
++}
++
++fn to_json(value: &Value) -> serde_json::Value {
++    match value {
++        Value::Null => serde_json::Value::Null,
++        Value::Bool(b) => (*b).into(),
++        Value::Int(i) => (*i).into(),
++        Value::Float(f) => (*f).into(),
++        Value::Str(s) => s.as_str().into(),
++        Value::Bytes(b) => {
++            serde_json::json!({ "hex": b.iter().map(|x| format!("{x:02x}")).collect::<String>() })
++        }
++        Value::List(l) => l.iter().map(to_json).collect(),
++        Value::Obj(o) => serde_json::Value::Object(
++            o.iter()
++                .map(|(k, v)| (k.to_string(), to_json(v)))
++                .collect(),
++        ),
++    }
++}
++
+ fn cmd_dump_objects(pool_path: &Path, objects: &[String], out: Option<&Path>) -> Result<()> {
+     let (pool, strings, pool_id) = open_pool(pool_path)?;
+     let text: String = objects
+diff --git a/crates/mcd-objects/src/dispatch.rs b/crates/mcd-objects/src/dispatch.rs
+index 9270a07..2c2f30f 100644
+--- a/crates/mcd-objects/src/dispatch.rs
++++ b/crates/mcd-objects/src/dispatch.rs
+@@ -182,6 +182,7 @@ static OBJECT_TYPES: &[ObjectType] = &[
+         loaders::mcd_db_vehicle_information,
+     ),
+     (0x00F8, "MCD_DB_FLASH_JOB", loaders::mcd_db_job),
++    (0x00FA, "MCD_VALUES", loaders::value_collection),
+     (0x00FB, "MCD_INTERVAL", loaders::mcd_interval),
+     (
+         0x00FD,
+diff --git a/crates/mcd-objects/src/loaders.rs b/crates/mcd-objects/src/loaders.rs
+index 9e9d1cd..0063822 100644
+--- a/crates/mcd-objects/src/loaders.rs
++++ b/crates/mcd-objects/src/loaders.rs
+@@ -55,6 +55,11 @@ fn opt_reference(s: &mut DbStream) -> Result<Option<Value>> {
+ 
+ // ─────────────────────────── structural collections ──────────────────────────
+ 
++/// A `u16`-counted list of values (0x00FA, the allowed codes of an NRC-CONST).
++pub fn value_collection(s: &mut DbStream) -> Result<Value> {
++    Ok(s.list(2, common::load_mcd_value)?.into())
++}
++
+ /// A `u32`-counted list of optional nested objects. Several tags share it —
+ /// the catalog in `dispatch` names each one.
+ pub fn collection_u32(s: &mut DbStream) -> Result<Value> {
+@@ -435,11 +440,12 @@ pub fn mcd_db_parameter(s: &mut DbStream) -> Result<Value> {
+     }
+     o.set("is_byte_pos_available", flag(0x20));
+     if flag(0x40) {
+-        return Err(ObjError::invariant("MCD_DB_PARAMETER", "flag 1<<6 set"));
++        // Six bytes of unknown meaning in PIWIS pools, kept raw.
++        o.set("unk_flag_0x40", Value::Bytes(s.read(6)?.to_vec()));
+     }
+     o.set("is_protocol_parameter", flag(0x80));
+     if parameter_type == "eNRC_CONST" {
+-        return Err(ObjError::invariant("MCD_DB_PARAMETER", "is eNRC_CONST"));
++        o.set("nrc_const_values", opt(s)?);
+     }
+     Ok(o.into())
+ }
+@@ -594,38 +600,33 @@ pub fn mcd_db_table_parameter(s: &mut DbStream) -> Result<Value> {
+     }
+     o.set("parameter", embed(s, mcd_db_parameter, "MCD_DB_PARAMETER")?);
+     // Two trailing "named streams" (A = isApiExecutable, B = preconStateRefs);
+-    // the byte sequences are fixed across all known projects.
+-    const A_AND_B: &[u8] = &[
+-        0x23, 0x3E, 0x00, 0x41, 0x01, 0x23, 0x3E, 0x01, 0x23, 0x3C, 0x00, 0x42, 0x00, 0x00, 0x23,
+-        0x3E, 0x01,
+-    ];
+-    const A_ONLY: &[u8] = &[0x23, 0x3E, 0x00, 0x41, 0x01, 0x23, 0x3E, 0x01];
+-    match s.remaining() {
+-        20 => {
+-            if s.read(17)? != A_AND_B {
+-                return Err(ObjError::invariant(
+-                    "MCD_DB_TABLE_PARAMETER",
+-                    "unexpected named streams (A,B)",
+-                ));
+-            }
+-        }
+-        11 => {
+-            if s.read(8)? != A_ONLY {
+-                return Err(ObjError::invariant(
+-                    "MCD_DB_TABLE_PARAMETER",
+-                    "unexpected named stream (A)",
+-                ));
+-            }
++    // B lists the states in which the row is allowed (filled in PIWIS pools).
++    const A: &[u8] = &[0x23, 0x3E, 0x00, 0x41, 0x01, 0x23, 0x3E, 0x01];
++    const B: &[u8] = &[0x23, 0x3C, 0x00, 0x42];
++    if s.read(A.len())? != A {
++        return Err(ObjError::invariant(
++            "MCD_DB_TABLE_PARAMETER",
++            "unexpected named stream (A)",
++        ));
++    }
++    let mut states = Value::Null;
++    if s.remaining() > 3 {
++        if s.read(B.len())? != B {
++            return Err(ObjError::invariant(
++                "MCD_DB_TABLE_PARAMETER",
++                "unexpected named stream (B)",
++            ));
+         }
+-        n => {
++        states = common::load_named_reference_collection(s, RefKind::Attributed)?;
++        if s.read(3)? != [0x23, 0x3E, 0x01] {
+             return Err(ObjError::invariant(
+                 "MCD_DB_TABLE_PARAMETER",
+-                format!("unexpected named-stream length {n}"),
+-            ))
++                "named stream (B) not closed",
++            ));
+         }
+     }
+     o.set("is_api_executable", true);
+-    o.set("pre_condition_state_refs", Value::Null);
++    o.set("pre_condition_state_refs", states);
+     Ok(o.into())
+ }
+ 
+@@ -698,11 +699,11 @@ pub fn mcd_db_diag_com_primitive(s: &mut DbStream) -> Result<Value> {
+     o.set("diagnostic_class", s.u8()? as i64);
+     o.set(
+         "ecu_state_transition_ref_collection",
+-        common::load_named_reference_collection(s, coll)?,
++        common::load_named_reference_collection(s, RefKind::Attributed)?,
+     );
+     o.set(
+         "ecu_state_ref_collection",
+-        common::load_named_reference_collection(s, coll)?,
++        common::load_named_reference_collection(s, RefKind::Attributed)?,
+     );
+     let has_suppress = s.u8()? != 0;
+     o.set("has_suppress_positive_response_capability", has_suppress);
+@@ -1012,7 +1013,7 @@ pub fn mcd_db_ecu(s: &mut DbStream) -> Result<Value> {
+     o.set("short_name", s.ascii_string()?);
+     o.set("long_name", s.unicode_string()?);
+     o.set("description", s.unicode_string()?);
+-    expect_none(s, "MCD_DB_ECU", &["s4"], DbStream::ascii_string)?;
++    o.set("unique_object_id", s.ascii_string()?);
+     o.set("long_name_id", s.ascii_string()?);
+     o.set("description_id", s.ascii_string()?);
+     let refs = s.list(2, |s| {
+@@ -1141,13 +1142,17 @@ pub fn db_layer_data(s: &mut DbStream) -> Result<Value> {
+     })?;
+     o.set("functional_class_data_primitive_refs_map", fcdp);
+     for name in ["ecu_state_chart", "sub_component", "additional_audience"] {
+-        let m = common::load_string_to_reference_map(s, false, false, false)?;
+-        if !m.as_list().is_some_and(|l| l.is_empty()) {
+-            return Err(ObjError::invariant(
+-                "DB_LAYER_DATA",
+-                format!("{name}_ref_map not 0"),
+-            ));
+-        }
++        // PIWIS (J1, 9x6) fills these maps; ODIS pools leave them empty.
++        // State-chart and sub-component references carry an extra string list.
++        let m = common::load_string_to_reference_map(s, name != "additional_audience", false, false)?;
++        o.set(
++            match name {
++                "ecu_state_chart" => "ecu_state_chart_refs_map",
++                "sub_component" => "sub_component_refs_map",
++                _ => "additional_audience_refs_map",
++            },
++            m,
++        );
+     }
+     let env = s.list(2, |s| {
+         Ok(obj! { "map_key": s.ascii_string()?, "env_data_desc": opt(s)? })
+@@ -1179,12 +1184,12 @@ pub fn db_layer_data(s: &mut DbStream) -> Result<Value> {
+         common::load_string_to_reference_map(s, false, false, false)?,
+     );
+     o.set("protocol_parameters", s.list(2, opt)?);
+-    s.u8()?; // padding, always zero in known data
++    s.u8()?; // zero in ODIS pools, one in PIWIS pools
+     if s.u8()? != 0 {
+-        return Err(ObjError::invariant(
+-            "DB_LAYER_DATA",
+-            "special_data_group_refs not 0",
+-        ));
++        o.set(
++            "special_data_group_refs",
++            common::load_sdg_reference_collection(s)?,
++        );
+     }
+     let m = common::load_string_to_reference_map(s, false, false, false)?;
+     if !m.as_list().is_some_and(|l| l.is_empty()) {
+@@ -1404,13 +1409,10 @@ pub fn mcd_audience(s: &mut DbStream) -> Result<Value> {
+ }
+ 
+ pub fn mcd_db_special_data_group_caption(s: &mut DbStream) -> Result<Value> {
+-    expect_none(
+-        s,
+-        "MCD_DB_SPECIAL_DATA_GROUP_CAPTION",
+-        &["s1", "s2", "s3"],
+-        DbStream::native_ascii_string,
+-    )?;
+     let mut o = Object::new();
++    for key in ["id1", "id2", "id3"] {
++        o.set(key, s.native_ascii_string()?);
++    }
+     o.set("description", s.native_unicode_string()?);
+     o.set("long_name", s.native_unicode_string()?);
+     o.set("short_name", s.native_ascii_string()?);

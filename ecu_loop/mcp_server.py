@@ -1,0 +1,147 @@
+"""MCP server for AI agents. Forwards calls to the running local interface."""
+import json
+import os
+
+import httpx
+from mcp.server import MCPServer
+
+from .app import ROOT
+
+mcp = MCPServer("ecu-in-the-loop", instructions=(
+    "Tools for an ECU on the test bench. Writing services wait for approval by the human. "
+    "Loop: change the DBC or run script and say why, start run_loop, evaluate loop_report, use dbc_restore if it got worse."))
+
+
+def call(method, path, body=None, **params):
+    config = json.loads((ROOT / "private" / "agent.json").read_text(encoding="utf-8"))
+    r = httpx.request(method, config["url"] + "/api" + path, json=body, params={k: v for k, v in params.items() if v is not None},
+                      headers={"X-Token": config["token"], "X-Actor": os.environ.get("ECU_LOOP_AGENT", "mcp")}, timeout=30)
+    if r.is_error:
+        return {"error": r.json().get("detail", r.text)}
+    return r.json()
+
+
+@mcp.tool()
+def status() -> dict:
+    """Connection, profile, variant, active run and pending approvals."""
+    return call("GET", "/state")
+
+
+@mcp.tool()
+def definitions() -> dict:
+    """All DIDs, trouble codes and routines of the selected variant."""
+    return call("GET", "/profile")
+
+
+@mcp.tool()
+def uds_request(request_hex: str, reason: str) -> dict:
+    """UDS request as hex, e.g. '22 F1 9E'. Writing services return approval_required and wait for the human."""
+    return call("POST", "/uds", {"request": request_hex, "reason": reason})
+
+
+@mcp.tool()
+def approvals() -> list | dict:
+    """State and result of the requested approvals."""
+    return call("GET", "/approvals")
+
+
+@mcp.tool()
+def bus_messages() -> dict:
+    """Messages on the bus with sender, origin and cycle time."""
+    return call("GET", "/bus")
+
+
+@mcp.tool()
+def dbc_read(rev: int | None = None) -> dict:
+    """DBC revisions and signals. With rev: the full text and the diff to its predecessor."""
+    return call("GET", f"/dbc/{rev}" if rev else "/dbc")
+
+
+@mcp.tool()
+def dbc_commit(text: str, message: str, base_rev: int) -> dict:
+    """New DBC revision. message: hypothesis and evidence. base_rev: the revision you edited."""
+    return call("POST", "/dbc", {"text": text, "message": message, "base": base_rev})
+
+
+@mcp.tool()
+def dbc_restore(rev: int) -> dict:
+    """Brings an old revision back as a new revision."""
+    return call("POST", f"/dbc/{rev}/restore")
+
+
+@mcp.tool()
+def run_scripts() -> list | dict:
+    """Run scripts of the vehicle network emulator with source."""
+    return call("GET", "/scripts")
+
+
+@mcp.tool()
+def run_script_save(name: str, source: str) -> dict:
+    """Saves a run script with @every(10), @every(100) and @every(1000) functions."""
+    return call("PUT", f"/scripts/{name}", {"source": source})
+
+
+@mcp.tool()
+def run_loop(script: str, note: str, dbc_rev: int | None = None) -> dict:
+    """Starts a run: send vehicle messages, read back via UDS, compare the fault memory. script 'manual' keeps all DBC messages alive until loop_stop."""
+    return call("POST", "/loop", {"script": script, "note": note, "dbc_rev": dbc_rev})
+
+
+@mcp.tool()
+def loop_report() -> dict | None:
+    """Result of the active or last run."""
+    return call("GET", "/loop")
+
+
+@mcp.tool()
+def loop_stop() -> dict | None:
+    """Stops the active run."""
+    return call("DELETE", "/loop")
+
+
+@mcp.tool()
+def set_signals(values: dict[str, float | None]) -> dict:
+    """Overrides signals of the active run, e.g. {"Drive.MotorSpeed": 3000}. None hands a signal back to the script."""
+    return call("POST", "/signals", {"values": values})
+
+
+@mcp.tool()
+def findings() -> list | dict:
+    """Evidence log: findings with source, confidence, reviews and conflicts_with. Read it before you state something."""
+    return call("GET", "/findings")
+
+
+@mcp.tool()
+def finding_add(topic: str, statement: str, source_kind: str, source_ref: str, confidence: str, value: str | None = None) -> dict:
+    """Logs a finding. topic: stable key such as 'signal.Drive.MotorSpeed.factor'; the same topic with another value shows up as a conflict.
+
+    source_kind: file, can_log, measurement, web, dbc, inference or person. source_ref: file and position, link, session. confidence: high, medium or low.
+    """
+    return call("POST", "/findings", {"topic": topic, "statement": statement, "value": value, "confidence": confidence,
+                                      "source": {"kind": source_kind, "ref": source_ref}})
+
+
+@mcp.tool()
+def finding_review(finding_id: str, status: str, reason: str) -> dict:
+    """Marks a finding as confirmed, refuted or open. The old state stays in the log."""
+    return call("POST", f"/findings/{finding_id}/review", {"status": status, "reason": reason})
+
+
+@mcp.tool()
+def sessions() -> list | dict:
+    """All recorded sessions."""
+    return call("GET", "/sessions")
+
+
+@mcp.tool()
+def session_rows(session_id: str, table: str, limit: int = 200, offset: int = 0, sender: str | None = None, can_id_hex: str | None = None) -> list | dict:
+    """Rows of a session. table: frames, uds, events or samples."""
+    return call("GET", f"/sessions/{session_id}/{table}", limit=limit, offset=offset, sender=sender, can_id=can_id_hex)
+
+
+def main():
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

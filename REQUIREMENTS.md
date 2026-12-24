@@ -1,0 +1,23 @@
+# Requirements
+
+Status: `draft` (not confirmed by the owner), `approved`, `implemented` (built, checked in simulation), `verified` (acceptance criteria met on real hardware
+or fully testable without it). All wishes come from the owner, the wording and criteria are proposals.
+
+| ID | Requirement | Acceptance | Status |
+|---|---|---|---|
+| REQ-001 | The app connects to a CAN bus through a USB adapter (SLCAN) and only transmits after explicit permission. | Listen-only by default; frames of a real bus appear with ID, data and cycle time | implemented, no hardware test |
+| REQ-002 | Every known UDS function of the selected variant is available by button and shows the decoded answer with raw bytes. | DIDs, trouble codes, routines and output tests of a profile are listed; NRC and timeout are shown | implemented |
+| REQ-003 | Variants are never merged. Every definition shows its evidence. | Changing the variant changes the lists; status visible per entry | implemented |
+| REQ-004 | A vehicle network emulator sends messages in time rasters from 1 ms, driven by scripts with ramps and steps. | Rasters 10, 100 and 1000 ms run at once; worst delay is reported | implemented, timing on real bus open |
+| REQ-005 | Signals can be controlled by slider, number and button while messages keep running. | Value appears in the next frame; invalid values are refused and change nothing; release returns to the script | implemented |
+| REQ-006 | The sender and origin of every message are traceable. | Log and live view name sender, script, DBC revision and manual signals | implemented |
+| REQ-007 | The DBC is revised with a reason and can be restored. | Each revision has author, reason, diff; restoring creates a new revision | implemented |
+| REQ-008 | A run compares sent signals with UDS readback and trouble codes before and after. | Report names deviation, ratio, new and vanished codes; chart shows both lines | implemented |
+| REQ-009 | Sessions are stored, shown, filtered and exported. | Reopened session shows all frames, UDS and events; CSV export | implemented |
+| REQ-010 | Agents can use all functions through an interface, with approval for writing. | MCP tools cover the pages; writing request waits for the human | implemented |
+| REQ-011 | Findings are logged with source, confidence, author and time. Contradictions are visible. | Entry without source is refused; two values on one topic are marked until one is refuted | implemented |
+| REQ-012 | If the user interface disappears, manual signals go to idle values. | Test closes the last connection and sees idle values | implemented |
+| REQ-013 | The understood network emulation can be exported to run on a microcontroller in the vehicle conversion. | Open, see Q-002 and Q-005 | draft |
+| REQ-014 | CAN logs of a vehicle can be imported, played back and compared with the DBC. | Open: formats, which bus, which messages to leave out | draft |
+| REQ-015 | Existing DBC files and web sources can serve as references for signals. | Findings name them as source (done); comparison view open | draft |
+| REQ-016 | The repository contains no manufacturer data. | Check blocks forbidden folders, types, archives, object names and VINs in the whole history | verified by tests |

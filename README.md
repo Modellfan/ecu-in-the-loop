@@ -1,0 +1,59 @@
+<img src="web/icon.svg" width="72" alt="">
+
+# ECU-in-the-Loop
+
+Understand an unknown ECU on the test bench. The tool puts the ECU between a scripted vehicle network and a UDS diagnostic
+client: it sends signals on the CAN bus, reads back what the ECU made of them, and compares trouble codes before and after.
+You work in a web app, an AI agent works through the same interface, and everything is logged with its sender.
+
+> Test bench only. Never connect it to a vehicle that is being driven.
+
+## Status
+
+Tested against a built-in virtual ECU (`profiles/demo`, fictional). **Not yet tested with a real CAN adapter or a real ECU.**
+
+| Page | What it does |
+|---|---|
+| Diagnostics | Read identifiers, trouble codes and codings, run output tests, send raw UDS requests |
+| Control | Set every DBC signal by slider, number or button while the messages keep running |
+| Bus & DBC | Messages with sender and cycle time, DBC revisions with reason, diff and restore |
+| Loop | Scripted runs, sent signal versus UDS readback, trouble code comparison, charts |
+| Sessions | Every frame, UDS exchange and event, filter by sender, export as CSV |
+| Findings | What is known, from which source, with which confidence. Contradictions stay visible |
+
+## Start
+
+```sh
+python -m venv .venv
+.venv/Scripts/pip install -e .[test]     # Linux and macOS: .venv/bin/pip
+.venv/Scripts/python -m ecu_loop.server
+```
+
+The browser opens with the demo profile and the virtual ECU. For a real bus pick the serial port of an SLCAN adapter
+(for example CANable) under *Connection*. It only listens until you allow transmitting.
+
+## AI agents
+
+`ecu-loop-mcp` is an MCP server for the running app. Register it in your agent, for Claude Code:
+
+```sh
+claude mcp add ecu-loop -- /path/to/ecu-in-the-loop/.venv/Scripts/ecu-loop-mcp
+```
+
+The agent can read, revise the DBC, write run scripts, start runs, set signals and record findings. Writing UDS services wait for
+your approval in the web app. On a real bus you also allow the agent once per connection. Security access and flash programming
+are blocked for everybody.
+
+## Your own ECU
+
+A profile is a folder with `profile.json` (variants, DIDs, trouble codes, routines, checks), `start.dbc` and `runs/*.py`.
+Copy `profiles/demo` to `private/profiles/<id>`; `private/` is ignored by Git. `tools/build_catalogue.py` builds a profile
+from ODX/MCD databases you already have, see [docs/extraction.md](docs/extraction.md).
+
+## Documents
+
+- [REQUIREMENTS.md](REQUIREMENTS.md), [DECISIONS.md](DECISIONS.md), [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md)
+- [docs/architecture.md](docs/architecture.md), [docs/extraction.md](docs/extraction.md), [docs/data-policy.md](docs/data-policy.md)
+
+This repository contains no manufacturer data. License: [GPL-3.0](LICENSE). The patch in `patches/` applies to
+[mcd-diag-rs](https://github.com/bri3d/mcd-diag-rs) and stays under its BSD-3-Clause license.
