@@ -66,6 +66,21 @@ export function pcm16(blocks) {
   for (const b of blocks) for (const v of b) out[i++] = Math.max(-32768, Math.min(32767, Math.round(v * 32768)));
   return out;
 }
+// For listening only: measuring microphones record quietly, so the loud parts are raised to a normal volume. At most 40 dB.
+export function louder(ints) {
+  const step = Math.max(1, Math.floor(ints.length / 200000)), sample = []; for (let i = 0; i < ints.length; i += step) sample.push(Math.abs(ints[i]));
+  const loud = quantile(sample, 0.999) || 0, gain = loud ? Math.max(1, Math.min(100, 0.6 * 32767 / loud)) : 1;
+  return { gain, ints: Int16Array.from(ints, (v) => Math.max(-32768, Math.min(32767, Math.round(v * gain)))) };
+}
+export async function louderWav(blob) {
+  const buffer = await blob.arrayBuffer(), l = louder(new Int16Array(buffer, 44));
+  return { gain: l.gain, blob: wav(l.ints, new DataView(buffer).getUint32(24, true)) };
+}
+export async function playTone(hz = 880, seconds = 1) {
+  const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); await c.resume();
+  o.frequency.value = hz; g.gain.setValueAtTime(0, c.currentTime); g.gain.linearRampToValueAtTime(0.3, c.currentTime + 0.05); g.gain.setValueAtTime(0.3, c.currentTime + seconds - 0.05); g.gain.linearRampToValueAtTime(0, c.currentTime + seconds);
+  o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + seconds); await new Promise((r) => { o.onended = r; }); c.close();
+}
 export function base64(ints) {
   const bytes = new Uint8Array(ints.buffer); let s = "";
   for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));

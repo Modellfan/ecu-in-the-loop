@@ -1,4 +1,4 @@
-import { FLOOR, MARGIN, Microphone, base64, column, drawWav, heightOf, pcm16, quantile, wav } from "./sound.js";
+import { FLOOR, MARGIN, Microphone, base64, column, drawWav, heightOf, louder, louderWav, pcm16, playTone, quantile, wav } from "./sound.js";
 const fragment = new URLSearchParams(location.hash.slice(1)).get("token");
 if (fragment) { localStorage.setItem("token", fragment); history.replaceState(null, "", location.pathname); }
 const TOKEN = localStorage.getItem("token") || "";
@@ -611,19 +611,20 @@ async function testMic() {
 function endTest() {
   const t = micTest; micTest = null; if (micJob?.kind === "test") micClose(); if (!t?.blocks.length) return micSay("");
   const levels = t.tones.slice(2).map((x) => x[0]), quiet = quantile(levels, 0.2), top = t.tones.slice(2).reduce((a, b) => b[0] > a[0] ? b : a, [FLOOR, 0]), above = top[0] - quiet;
-  if (t.audioUrl) URL.revokeObjectURL(t.audioUrl);
-  micPlay = { url: URL.createObjectURL(wav(pcm16(t.blocks), t.rate)) };
+  if (micPlay) URL.revokeObjectURL(micPlay.url);
+  const heard = louder(pcm16(t.blocks)); micPlay = { url: URL.createObjectURL(wav(heard.ints, t.rate)), gain: heard.gain };
   const silent = !levels.length || top[0] <= -100;
   micSay(silent ? "The microphone delivers no signal. Is it muted, or blocked in the Windows privacy settings?" : t.clipped ? "Works, but too loud: the signal clips. Move the microphone away or lower its volume in Windows." : above >= MARGIN ? `Works. Heard ${fmt(Math.round(top[1]))} Hz, ${fmt(Math.round(above))} dB above the background.` : "Works, but only the background was heard. Try again and make a sound.", silent || t.clipped);
   micReport(silent ? "error" : "ready", micText);
 }
 let micPlay = null;
+const raised = (gain) => gain > 1.5 && h("p", { class: "small muted", style: "margin:4px 0" }, `Played ${Math.round(20 * Math.log10(gain))} dB louder than recorded. The measured values stay as they are.`);
 const micPick = () => pick("Microphone", [["default", "Default microphone"], ...mics.map((d, i) => [d.deviceId, d.label || `Microphone ${i + 1}`]), ["off", "Off, no recording"]], micChoice(), async (v) => { localStorage.setItem("microphone", v); if (micTest) endTest(); micSay(""); micReport(v === "off" ? "off" : "ready"); render(); }, { id: "mic-choice", disabled: state().loop?.state === "running" });
 function instrumentsTile() {
   if (!mics.length) findMics().then(() => { if (mics.length && $("mic-choice")) $("mic-choice").replaceWith(micPick()); });
   setTimeout(drawMic);
   return h("div", { class: "tile instruments", id: "node-instruments" }, h("div", { class: "tile-head" }, icon("mic"), h("div", {}, h("b", {}, "Instruments"), h("div", { class: "small muted" }, "Measure what the ECU does outside the CAN bus"))),
-    h("div", { class: "instrument" }, h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "Microphone")), h("div", { class: "row mic-row" }, micPick(), h("button", { id: "mic-test", disabled: micChoice() === "off", onclick: guard(testMic) }, "Test")),
+    h("div", { class: "instrument" }, h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "Microphone")), h("div", { class: "row mic-row" }, micPick(), h("button", { id: "mic-test", disabled: micChoice() === "off", onclick: guard(testMic) }, "Test"), h("button", { title: "Plays a tone of 880 Hz on this computer, to check the loudspeaker. During a test the microphone should hear it.", onclick: guard(() => playTone()) }, "Play tone")),
         h("p", { class: "small", id: "mic-text", role: "status" }), h("div", { id: "mic-play" })),
       h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "Sound"), h("span", { id: "mic-value" })), h("div", { class: "meter", "aria-hidden": "true" }, h("i", { id: "mic-level" })), h("canvas", { id: "mic-picture", width: 400, height: 72, "aria-hidden": "true" }))));
 }
@@ -636,13 +637,13 @@ function drawMic(x) {
   b.disabled = on || micChoice() === "off";
   $("mic-level").style.width = `${micNow ? Math.max(0, Math.min(100, micNow.level + 100)) : 0}%`;
   $("mic-value").textContent = micNow ? `${micNow.level.toFixed(0)} dBFS · ${fmt(Math.round(micNow.tone))} Hz` : "";
-  if (micPlay && !mic && $("mic-play").dataset.url !== micPlay.url) { $("mic-play").dataset.url = micPlay.url; $("mic-play").replaceChildren(h("audio", { controls: true, src: micPlay.url, "aria-label": "Recording of the test" })); }
+  if (micPlay && !mic && $("mic-play").dataset.url !== micPlay.url) { $("mic-play").dataset.url = micPlay.url; $("mic-play").replaceChildren(h("audio", { controls: true, src: micPlay.url, "aria-label": "Recording of the test" }), raised(micPlay.gain) || ""); }
   if (x?.spectrum && mic) { const c = $("mic-picture"), g = c.getContext("2d"); g.drawImage(c, -2, 0); for (const k of [2, 1]) column(c, c.width - k, x.spectrum, mic.rate, quantile(micJob.levels.slice(-600), 0.2)); }
 }
 // Result: when was there sound, what was sent at that moment, what does it follow
 function soundView(r) {
   if (!r) return null;
-  const canvas = h("canvas", { width: 900, height: 140, class: "sound-picture", role: "img", "aria-label": "Spectrum of the recording over time" }), player = h("div", {}), show = guard(async () => { const blob = await api("GET", `/sessions/${r.session}/audio`), url = URL.createObjectURL(blob); player.replaceChildren(h("div", { class: "spectrum" }, canvas, [200, 1000, 5000].map((f) => h("span", { style: `top:${heightOf(f) * 100}%` }, f >= 1000 ? `${f / 1000} kHz` : `${f} Hz`))), h("audio", { controls: true, src: url, "aria-label": "Recording of the run" })); await drawWav(canvas, blob, r.background_db); });
+  const canvas = h("canvas", { width: 900, height: 140, class: "sound-picture", role: "img", "aria-label": "Spectrum of the recording over time" }), player = h("div", {}), show = guard(async () => { const blob = await api("GET", `/sessions/${r.session}/audio`), loud = await louderWav(blob), url = URL.createObjectURL(loud.blob); player.replaceChildren(h("div", { class: "spectrum" }, canvas, [200, 1000, 5000].map((f) => h("span", { style: `top:${heightOf(f) * 100}%` }, f >= 1000 ? `${f / 1000} kHz` : `${f} Hz`))), h("audio", { controls: true, src: url, "aria-label": "Recording of the run" }), raised(loud.gain) || ""); await drawWav(canvas, blob, r.background_db); });
   if (r.audio && r.seconds <= 300) show();
   const strength = (v) => v == null ? "–" : v.toFixed(2), signals = (o) => Object.entries(o).slice(0, 4).map(([k, v]) => h("div", {}, `${k.split(".")[1]}: ${fmt(v)}`));
   return card("Sound", h("p", {}, badge(r.heard ? `sound heard ${r.intervals.length} time${r.intervals.length > 1 ? "s" : ""}` : "no sound above the background", r.heard ? "ok" : ""), ` ${fmt(r.seconds)} s recorded, background ${fmt(r.background_db)} dBFS${r.background_before_run ? "" : " (estimated from the run itself)"}. `, r.simulated && ["The virtual ECU makes no sound, this is the room. ", evidence("simulated")]),
