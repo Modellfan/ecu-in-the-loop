@@ -172,7 +172,7 @@ function updateMain(force) {
   $("flow-received").textContent = `${received} message${received === 1 ? "" : "s"} received`;
   $("flow-faults").replaceChildren(...(faults ? [badge(`${faults.filter((d) => d.active).length} active faults`, faults.some((d) => d.active) ? "bad" : "ok"), ` ${faults.length} stored`] : ["ready"]));
   const x = on && !r.activity && r.duration_s ? r.t / r.duration_s * 200 : 0; document.querySelectorAll(".playhead").forEach((l) => { l.setAttribute("x1", x); l.setAttribute("x2", x); l.classList.toggle("on", x > 0); });
-  const key = JSON.stringify([r?.number, r?.state, r?.checks, r?.faults, r?.diagnostic_error, r?.error, r?.listen, r?.identify, r?.timeline]);
+  const key = JSON.stringify([r?.number, r?.state, r?.checks, r?.faults, r?.diagnostic_error, r?.error, r?.listen, r?.identify, r?.timeline, r?.sounds]);
   if (key !== lastRun || force || !$("report").childElementCount) { $("report").replaceChildren(...(r ? [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `Result of run ${r.number}`), h("button", { onclick: noteObservation }, "Note observation")), reportView(r))] : [])); if (r && !on && (key !== lastRun || !$("charts").childElementCount)) loopCharts().catch((e) => toast(e.message)); lastRun = key; }
 }
 const STATES = { running: ["running", "info"], done: ["done", "ok"], error: ["error", "bad"], stopped: ["stopped", "warn"] };
@@ -318,7 +318,7 @@ async function control() {
       h("section", { class: "card" }, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `${all.length} messages`), search, h("button", { class: "ctrl-run", onclick: every(true) }, "All on"), h("button", { class: "ctrl-run", onclick: every(false) }, "All off")),
         h("p", { class: "muted small", style: "margin:8px 0 0" }, "Switch everything off and add messages one by one to see which the ECU needs. If this page is closed, signals set by hand go back to idle.")),
       shown.map(([m, l]) => messageCard(m, l, Boolean(q) || picked === m.name))),
-      h("section", { class: "card sticky", id: "reaction", "aria-live": "off" }))];
+      h("div", { class: "sticky" }, h("section", { class: "card", id: "ctrl-sound" }), h("section", { class: "card", id: "reaction", "aria-live": "off" })))];
 }
 function updateControls() {
   const run = state().loop, active = run?.state === "running", n = Object.keys(active ? run.overrides : {}).length;
@@ -328,7 +328,7 @@ function updateControls() {
   if ($("ctrl-release")) $("ctrl-release").disabled = !n;
   document.querySelectorAll(".ctrl-run").forEach((b) => { b.disabled = !active; });
   controls.forEach((update) => update());
-  reaction();
+  liveSound(); reaction();
 }
 // The fault memory is often the only answer an ECU gives, so it stays in view and is read again while messages are sent.
 async function readFaults() {
@@ -358,9 +358,24 @@ function reaction() {
     watch.error ? h("p", {}, badge(watch.error, "bad")) : !watch.last ? h("p", { class: "muted" }, "Fault memory not read yet.") : h("p", {}, badge(`${act} active`, act ? "bad" : "ok"), " ", badge(`${list.length - act} stored`), h("span", { class: "small muted" }, ` compared with ${new Date(watch.since).toLocaleTimeString("en-GB")}`), " ", h("button", { class: "link", onclick: () => { watch.first = watch.last; watch.since = Date.now(); watch.key = null; reaction(); } }, "Compare from now")),
     ...gone.map((d) => row({ ...d, active: false }, ["gone", "ok"])), ...list.map((d) => row(d, change(d))));
 }
+// Does it sound right now, and what was set when that last changed
+const soundNow = () => { const r = state().loop; return r?.state === "running" ? state().instruments.microphone.now : null; };
+const cause = (x) => [...Object.entries(x.hand).map(([k, v]) => `${k.split(".")[1]} ${fmt(v)}`), ...Object.entries(x.scenario).filter(([k]) => !(k in x.hand)).map(([k, v]) => `${k.split(".")[1]} ${fmt(v)}`), x.off.length && `off: ${x.off.join(", ")}`].filter(Boolean).join(", ");
+const soundChange = (x) => h("tr", {}, num(fmt(x.t) + " s"), cell(badge(x.sound ? "sound" : "quiet", x.sound ? "ok" : "")), num(x.tone_hz ? `${fmt(x.tone_hz)} Hz` : "–"), cell(h("small", { class: "muted" }, cause(x) || "nothing changed by hand or scenario")));
+const soundChanges = (l) => table(["Time", "Now", "Main tone", "Set at that moment"], l.map(soundChange));
+let soundKey = "";
+function liveSound() {
+  const box = $("ctrl-sound"), r = state().loop, on = r?.state === "running", now = soundNow(), list = on ? r.sounds || [] : [], mic = state().instruments.microphone; if (!box) return;
+  const key = JSON.stringify([on, Boolean(now), list.length, r?.number, mic.state, mic.text]);
+  if (key !== soundKey || !box.childElementCount) { soundKey = key;
+    box.replaceChildren(h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, "Sound"), h("span", { id: "sound-now" })), h("div", { class: "meter", "aria-hidden": "true" }, h("i", { id: "sound-level" })),
+      ...(now ? list.length ? [soundChanges(list.slice(-5).reverse())] : [h("p", { class: "small muted" }, "No sound yet. Changes appear here with the values set at that moment.")] : [h("p", { class: "small muted" }, on ? mic.state === "error" ? mic.text : "The microphone is not recording this run." : "Listens as soon as you start sending. ", !on && go("Test the microphone", "main"))])); }
+  $("sound-now").replaceChildren(...(now ? [badge(now.sound ? "sound" : "quiet", now.sound ? "ok" : ""), now.sound && now.tone_hz ? ` ${fmt(now.tone_hz)} Hz, +${fmt(Math.round(now.above_background_db))} dB` : ""] : []));
+  $("sound-level").style.width = `${now ? Math.max(0, Math.min(100, now.above_background_db * 2)) : 0}%`;
+}
 function noteObservation() {
   const s = state(), run = s.loop?.state === "running" ? s.loop : null, set = Object.entries(run?.overrides || {}), acts = Object.values(watch.last || {}).filter((d) => d.active);
-  const setup = [run ? `${run.script} with DBC r${run.dbc_rev}` : "nothing sent", set.length && "set by hand: " + set.map(([k, v]) => `${k} = ${fmt(v)}`).join(", "), run?.muted.length && "off: " + run.muted.join(", "), watch.last && `active trouble codes: ${acts.map((d) => d.sae || d.code).join(", ") || "none"}`].filter(Boolean).join("; ");
+  const setup = [run ? `${run.script} with DBC r${run.dbc_rev}` : "nothing sent", set.length && "set by hand: " + set.map(([k, v]) => `${k} = ${fmt(v)}`).join(", "), run?.muted.length && "off: " + run.muted.join(", "), soundNow() && `microphone: ${soundNow().sound ? `sound, ${fmt(soundNow().tone_hz)} Hz, ${fmt(soundNow().above_background_db)} dB above the background` : "quiet"}`, watch.last && `active trouble codes: ${acts.map((d) => d.sae || d.code).join(", ") || "none"}`].filter(Boolean).join("; ");
   const text = h("textarea", { style: "min-height:90px;white-space:normal", placeholder: "For example: sound gets louder and higher" }), topic = h("input", { value: set.length === 1 ? `signal.${set[0][0]}.effect` : "observation" }), conf = h("select", {}, ["medium", "high", "low"].map((x) => h("option", {}, x))), d = $("dialog");
   d.replaceChildren(h("h2", {}, "Note observation"), h("label", {}, "What did you hear, see or measure?", text), h("p", { class: "small muted" }, "Saved with it: ", setup), h("details", {}, h("summary", {}, "Topic and confidence"), h("label", {}, "Topic", topic), h("label", {}, "Confidence", conf)),
     h("div", { class: "row end" }, h("button", { onclick: () => d.close() }, "Cancel"), h("button", { class: "primary", onclick: guard(async () => { const f = await api("POST", "/findings", { topic: topic.value, statement: text.value, value: null, confidence: conf.value, source: { kind: "measurement", ref: setup } }); d.close(); toast(`Saved as ${f.id} on the Findings page`); }) }, "Save"))); d.showModal(); text.focus();
@@ -372,7 +387,7 @@ function reportView(r) {
   const list = (title, l, kind) => l.length > 0 && h("p", {}, badge(title, kind), " ", l.map((d) => `${d.sae || d.code} ${d.text || ""} (${d.active ? "active" : "stored only"})`).join(", "));
   return [h("p", {}, badge(...(r.held ? ["on hold", "warn"] : STATES[r.state])), ` ${[r.scenario, r.script === "silent" ? "nothing sent" : r.script].filter(Boolean).join(" on ")}, DBC r${r.dbc_rev}, started by ${who(r.actor)} `, r.simulated && evidence("simulated")), r.error && h("p", {}, badge("error", "bad"), " ", r.error), !r.error && r.diagnostic_error && h("p", {}, badge("error", "bad"), " ", r.diagnostic_error),
     r.not_sent?.length > 0 && h("p", {}, badge("no effect", "warn"), ` The scenario changes ${r.not_sent.join(", ")}, but the emulation script does not send it.`),
-    r.identify && identifyView(r.identify), r.listen && listenView(r.listen), r.timeline?.length > 0 && timelineView(r.timeline),
+    r.identify && identifyView(r.identify), r.listen && listenView(r.listen), r.timeline?.length > 0 && timelineView(r.timeline), r.state === "running" && r.sounds?.length > 0 && [h("h4", {}, "When the sound changed"), soundChanges(r.sounds.slice(-20))],
     r.checks.length > 0 && table(["Signal", "Last sent", "Last read", "Largest deviation", "Ratio", "Result"], r.checks.map((c) => h("tr", {}, cell(c.signal, h("br"), h("small", { class: "muted mono" }, c.did)), num(fmt(c.sent)), num(fmt(c.read)), num(fmt(c.worst)), num(fmt(c.ratio)), cell(badge(c.ok ? "match" : c.text || "deviates", c.ok ? "ok" : "bad"))))),
     r.dtcs ? [list("New trouble codes", r.dtcs.new, "bad"), list("Gone", r.dtcs.gone, "ok"), list("Remaining", r.dtcs.remaining, "warn"), !r.dtcs.new.length && !r.dtcs.remaining.length && h("p", {}, badge("No trouble code stored", "ok"))] : r.state !== "running" && h("p", { class: "muted" }, r.diagnostic ? "The fault memory gave no answer." : "The fault memory was not read, no diagnostic script was chosen.")];
 }

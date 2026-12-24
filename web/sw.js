@@ -1,5 +1,5 @@
 // Only the user interface is cached, never API responses.
-const CACHE = "ecu-loop-11";
+const CACHE = "ecu-loop-12";
 const SHELL = ["./", "app.js", "sound.js", "mic-worklet.js", "style.css", "icon.svg", "manifest.webmanifest"];
 addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => skipWaiting())));
 addEventListener("activate", (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n !== CACHE).map((n) => caches.delete(n)))).then(() => clients.claim())));

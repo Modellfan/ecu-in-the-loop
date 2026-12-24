@@ -19,7 +19,7 @@ class LoopRun:
                         "scenario": scenario and scenario.name, "diagnostic": diagnostic and diagnostic.name, "writes": sorted(allowed),
                         "dbc_rev": rev, "duration_s": duration if math.isfinite(duration) else None, "progress": 0.0, "t": 0.0, "held": False,
                         "activity": None, "timeline": [], "listen": None, "identify": None,
-                        "overrides": {}, "muted": [], "checks": [], "faults": None, "dtcs": None, "simulated": bus.adapter.simulated}
+                        "overrides": {}, "muted": [], "checks": [], "sounds": [], "faults": None, "dtcs": None, "simulated": bus.adapter.simulated}
         self._results = {}
         self._owner = {}
         self._first = None
@@ -68,6 +68,15 @@ class LoopRun:
         if self.bus.session:
             self.bus.session.event(actor, "signals_set", values=values)
         return {"overrides": net.overrides, "not_sent_by_this_run": sorted({k.partition(".")[0] for k in net.overrides} - net.messages)}
+
+    def heard(self, t, on, now):
+        """The microphone noticed that a sound started or stopped. Kept with what was sent at that moment."""
+        net = self.emulator.net
+        entry = {"t": round(max(0.0, net.t - max(0.0, time.time() - t)), 1), "sound": on, "tone_hz": now["tone_hz"] if on else None,
+                 "above_background_db": now["above_background_db"] if on else None, "hand": dict(net.overrides), "off": sorted(net.muted | net.off),
+                 "scenario": {k: round(float(v), 2) for k, v in net.scenario.items()}}
+        self._report["sounds"] = (self._report["sounds"] + [entry])[-200:]
+        self.log("microphone", "sound_on" if on else "sound_off", **entry)
 
     def set_messages(self, actor, sending):
         """Switches messages on and off to find out which ones the ECU needs. All or nothing, like set_signals."""

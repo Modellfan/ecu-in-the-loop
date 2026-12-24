@@ -6,7 +6,7 @@ import wave
 
 import pytest
 
-from ecu_loop.instruments import evaluate, spectrum
+from ecu_loop.instruments import Ear, evaluate, spectrum
 from tests.test_app import app, client, wait_for  # noqa: F401
 
 RATE = 48000
@@ -89,3 +89,35 @@ def test_a_log_without_microphone_has_no_sound(app, client):
     app.run.stop()
     assert client.get(f"/api/sessions/{sid}/sound", headers={"X-Token": "agent"}).json() is None
     assert client.get(f"/api/sessions/{sid}/audio", headers={"X-Token": "agent"}).status_code == 404
+
+
+def test_ear_ignores_a_click_and_short_gaps():
+    ear, levels = Ear(-70), [-70] * 5 + [-30] + [-70] * 5 + [-30] * 6 + [-70] * 3 + [-30] * 4 + [-70] * 8
+    changes = [c for i, level in enumerate(levels) if (c := ear.hear(i, level, 500))]
+    assert changes == [(11, True), (24, False)]
+
+
+def test_ear_finds_its_own_background():
+    ear = Ear(None)
+    assert not any(ear.hear(i, -60.0 + i % 3, None) for i in range(20)) and ear.background == -60
+    assert ear.now["sound"] is False
+
+
+def test_sound_is_kept_with_what_was_set(app, client):
+    human, agent = {"X-Token": "human"}, {"X-Token": "agent"}
+    app.start_loop("human", "vehicle", diagnostic=None)
+    sid = app.run.report["session"]
+    client.post("/api/microphone/start", json={"session": sid, "recorder": "a", "rate": RATE, "background": -70.0, "before_run": True}, headers=human)
+    app.set_signals("human", {"Motion.Speed": 7})
+    t = app.session.t0
+    hear = lambda first, level: client.post("/api/microphone/sound", json={"recorder": "a", "values": [[t + (first + i) / 10, level, 620.0] for i in range(6)]}, headers=human)
+    hear(0, -30.0)
+    now = client.get("/api/state", headers=agent).json()["instruments"]["microphone"]["now"]
+    assert now["sound"] and now["tone_hz"] == 620 and now["above_background_db"] == 40
+    hear(6, -70.0)
+    on, off = client.get("/api/loop", headers=agent).json()["sounds"]
+    assert on["sound"] and on["hand"] == {"Motion.Speed": 7} and on["tone_hz"] == 620 and not off["sound"]
+    app.run.stop()
+    assert client.get("/api/state", headers=agent).json()["instruments"]["microphone"]["now"] is None
+    kinds = [e["kind"] for e in app.store.rows(sid, "events")]
+    assert "sound_on" in kinds and "sound_off" in kinds

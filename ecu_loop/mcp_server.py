@@ -90,7 +90,7 @@ def run_loop(script: str, note: str, scenario: str | None = None, diagnostic: st
 
 @mcp.tool()
 def loop_report() -> dict | None:
-    """Result of the active or last run."""
+    """Result of the active or last run. sounds: when a sound started or stopped and what was sent at that moment, while a microphone records."""
     return call("GET", "/loop")
 
 
@@ -108,7 +108,10 @@ def loop_stop() -> dict | None:
 
 @mcp.tool()
 def set_signals(values: dict[str, float | None]) -> dict:
-    """Overrides signals of the active run, e.g. {"Drive.MotorSpeed": 3000}. None hands a signal back to the script."""
+    """Overrides signals of the active run, e.g. {"Drive.MotorSpeed": 3000}. None hands a signal back to the script.
+
+    To hear the effect, wait a second and read status()["instruments"]["microphone"]["now"]: sound yes or no, main tone, dB above the background.
+    """
     return call("POST", "/signals", {"values": values})
 
 

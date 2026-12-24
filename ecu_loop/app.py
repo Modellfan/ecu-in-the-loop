@@ -422,7 +422,7 @@ class App:
         with self._logs:
             if not self.run or not self.run.running or session_id != self.session.id or self.run.report.get("session") != session_id:
                 raise ValueError("This run is over")
-            self.microphone.start(self.session, recorder, rate, device, background, before_run)
+            self.microphone.start(self.session, recorder, rate, device, background, before_run, self.run.heard)
 
     def hold(self, actor, on):
         with self.lock:

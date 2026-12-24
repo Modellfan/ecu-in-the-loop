@@ -16,17 +16,50 @@ MARGIN = 10.0  # dB above the background that count as sound
 MAX_AUDIO = 30 * 60  # seconds of audio per run. Values are kept beyond that.
 
 
+class Ear:
+    """Tells while recording when a sound starts and stops. Two loud values start it, half a second of silence ends it."""
+
+    def __init__(self, background):
+        self.background, self.first, self.on, self.count, self.since = background, [], False, 0, None
+        self.now = None
+
+    def hear(self, t, level, tone):
+        """Returns (time, on) when that changed, otherwise None."""
+        if self.background is None:  # no silence was measured before the run: the quietest of the first second has to do
+            self.first.append(level)
+            if len(self.first) < 10:
+                return None
+            self.background = min(self.first)
+        above = level - self.background
+        self.count = self.count + 1 if (above >= MARGIN) != self.on else 0
+        if self.count == 1:
+            self.since = t
+        self.now = {"t": t, "level_db": round(level, 1), "above_background_db": round(above, 1), "tone_hz": round(tone) if tone else None, "sound": self.on}
+        if self.count < (5 if self.on else 2):
+            return None
+        self.on, self.count = not self.on, 0
+        self.now["sound"] = self.on
+        return self.since, self.on
+
+
 class Microphone:
     def __init__(self):
         self._lock = threading.Lock()
-        self._session = self._wav = self._recorder = None
-        self.status = {"state": "off", "device": None, "text": None}
+        self._session = self._wav = self._recorder = self._ear = self._changed = None
+        self._status = {"state": "off", "device": None, "text": None}
 
     def report(self, state, device=None, text=None):
         """What the browser says about its microphone, so that agents know whether a run will have sound."""
-        self.status = {"state": state, "device": device, "text": text}
+        self._status = {"state": state, "device": device, "text": text}
 
-    def start(self, session, recorder, rate, device, background, before_run):
+    @property
+    def status(self):
+        """`now` only exists while a run is recorded: level, distance to the background, main tone and whether that is a sound."""
+        ear = self._ear
+        return self._status | {"now": ear.now if ear else None}
+
+    def start(self, session, recorder, rate, device, background, before_run, changed=None):
+        """`changed(time, on, now)` is called when a sound starts or stops."""
         if not 8000 <= rate <= 192000:
             raise ValueError("Sample rate out of range")
         with self._lock:
@@ -39,6 +72,7 @@ class Microphone:
             wav = wave.open(str(session.path.with_suffix(".wav")), "wb")
             wav.setnchannels(1), wav.setsampwidth(2), wav.setframerate(rate)
             self._session, self._wav, self._recorder, self._first = session, wav, recorder, None
+            self._ear, self._changed = Ear(background), changed
 
     def add(self, recorder, values, pcm):
         """`values`: [time, level in dBFS, main tone in Hz or None]. Returns False once the run is over."""
@@ -54,6 +88,9 @@ class Microphone:
                 self._session.sample("microphone", LEVEL, level, t)
                 if tone:
                     self._session.sample("microphone", TONE, tone, t)
+                change = self._ear.hear(t, level, tone)
+                if change and self._changed:
+                    self._changed(*change, self._ear.now)
             if self._wav.tell() < MAX_AUDIO * self._wav.getframerate():
                 self._wav.writeframes(pcm)
             return True
@@ -65,7 +102,7 @@ class Microphone:
     def _finish(self):
         if self._wav:
             self._wav.close()
-        self._session = self._wav = self._recorder = None
+        self._session = self._wav = self._recorder = self._ear = self._changed = None
 
 
 def intervals(points, threshold, gap=0.35, shortest=0.15):
