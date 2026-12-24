@@ -14,11 +14,13 @@ Tested against a built-in virtual ECU (`profiles/demo`, fictional). **Not yet te
 
 | Page | What it does |
 |---|---|
-| Main | One run at a glance: vehicle emulator, ECU and diagnostic manager, drawn as a picture, with Run, Hold and Stop, the result and charts |
+| Main | One run at a glance: vehicle emulator, ECU and diagnostic manager, drawn as a picture, with the result and charts |
 | Diagnostics | Read identifiers, trouble codes and codings, run output tests. The answer appears in the row. *Read all* saves the values with their meaning and compares them with the last time |
 | Control | Set signals with sliders, switch messages on and off, and watch the fault memory react next to it. Pin what you need, note what you hear or see |
 | Runs | Every run with setup, result, charts and full log, next to what was read by hand. Load the setup of an old run again, export as CSV |
 | Project | Everything a run is built from: ECU definitions, interface, DBC revisions (bit layout with live values, origin and check of every message, text, history), live bus, scripts and findings with source and confidence |
+
+Run, Hold, Stop and the connection (simulation or real hardware) are symbols in the header of every page.
 
 A run combines three scripts. Any scenario works with any emulation script that sends the messages it names.
 

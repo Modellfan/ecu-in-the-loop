@@ -1,6 +1,6 @@
 # First contact on the test bench
 
-Open *Project*, choose the interface, then press *Run* on the *Main* page with the emulation `silent` and the diagnostic script `identify`. Nothing is written to the ECU.
+Click the connection symbol in the header, choose the interface, then press *Run* (▶, also in the header) with the emulation `silent` and the diagnostic script `identify`. Nothing is written to the ECU.
 
 ## Before you connect
 

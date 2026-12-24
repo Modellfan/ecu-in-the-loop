@@ -68,3 +68,6 @@ that were added shortly before.
 
 ### DEC-019 – Two kinds of ticks in the DBC view
 Owner wants ticks on verified messages. A filled tick needs a measurement on the ECU or a review, an outlined tick means a manufacturer file states it (proposed).
+
+### DEC-020 – Run, Hold, Stop and the connection live in the header
+Owner, 2026-12. They are symbols and in reach on every page. The connection symbol shows simulation or real hardware and opens the choice of the interface.

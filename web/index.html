@@ -12,7 +12,13 @@
 <div class="shell">
   <header class="topbar"><img src="icon.svg" alt="" width="36" height="36">
     <div class="topbar-title"><small id="subtitle">Connecting …</small><strong id="title">Main</strong></div>
-    <span id="badges"></span></header>
+    <span id="run-state" class="small" role="status"></span>
+    <div class="transport" role="group" aria-label="Run">
+      <button id="run-start" title="Run" aria-label="Run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.500v13l11-6.500z"/></svg></button>
+      <button id="run-hold" title="Hold" aria-label="Hold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.500h3.500v13H7zM13.500 5.500H17v13h-3.500z"/></svg></button>
+      <button id="run-stop" title="Stop" aria-label="Stop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.500 6.500h11v11h-11z"/></svg></button>
+    </div>
+    <span id="badges"></span><progress id="run-progress" max="1" value="0" aria-label="Progress of the run" hidden></progress></header>
   <main class="content" id="content" tabindex="-1"></main>
   <nav class="bottom-nav" id="nav" aria-label="Sections"></nav>
 </div>

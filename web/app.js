@@ -70,11 +70,16 @@ function connectReal(port) {
   ask(`Connect ${port}?`, h("div", {}, "The app only listens at first. Please check:", lines(["The ECU is on an isolated bench, not in a vehicle.", "Bench power supply with current limit, common ground with the adapter.", "CAN high to CAN high, CAN low to CAN low. With power off 60 ohm between them.", `Bit rate of this ECU: ${(s.transport.bitrate || 500000) / 1000} kbit/s.`])), "Connect, listen only", step("connect", () => connect(s.project, port, "listen")));
 }
 const portName = (p) => { const x = ports.find((q) => q.port === p); return x ? `${x.text} (${x.port})` : p; };
-function connectionNote() {
-  const s = state(); if (!s.simulated || s.fictional.includes(s.profile)) return null;
-  const port = ports.find((p) => p.port === s.setup.port)?.port || ports.find((p) => p.can)?.port;
-  if (!port) return s.setup.port ? h("section", { class: "card note" }, h("b", {}, `${s.setup.port} is not plugged in. `), "You are working with the virtual ECU. Its answers say nothing about the real one.") : null;
-  return h("section", { class: "card note slim" }, h("div", { class: "row" }, h("span", { style: "flex:1" }, h("b", {}, `${portName(port)} is not connected. `), "You are working with the virtual ECU. Its answers say nothing about the real one."), h("button", { class: "primary", disabled: Boolean(busy), onclick: () => connectReal(port) }, "Connect")));
+// Virtual ECU or real bus. Opened from the header, so it is in reach on every page.
+async function chooseConnection() {
+  ports = await api("GET", "/ports");
+  const s = state(), d = $("dialog"), locked = s.loop?.state === "running" || Boolean(busy), fictional = s.fictional.includes(s.profile);
+  const row = (name, text, on, use) => h("div", { class: "item" }, h("div", {}, h("b", {}, name), h("div", { class: "small muted" }, text)), on ? badge("connected", "ok") : h("button", { disabled: locked, onclick: () => { d.close(); use(); } }, "Connect"));
+  d.replaceChildren(h("div", {}, h("h2", {}, "Connection"), row("Virtual ECU", "For practice. Its answers say nothing about the real ECU.", s.simulated, step("connect", () => connect(s.project, null, "full"))),
+    fictional ? h("p", { class: "small muted" }, "This ECU is fictional, so it cannot be used on a real bus.") : ports.map((p) => row(`${p.text} (${p.port})`, p.can ? "Starts by listening only." : "Not recognised as a CAN adapter.", p.port === s.port, () => connectReal(p.port))),
+    !fictional && !ports.some((p) => p.can) && h("p", { class: "small muted" }, "No CANable found. Plug it in and open this window again."), locked && h("p", { class: "small" }, "Stop the run first."),
+    h("div", { class: "row end" }, h("button", { onclick: () => d.close() }, "Close"))));
+  d.showModal();
 }
 function accessNote(need, what) {
   const s = state(); if (s.mode === need || s.mode === "full") return null;
@@ -85,8 +90,8 @@ const variantPick = () => { const s = state(); return pick("Variant", s.variants
 const configure = async (change) => { live.state = await api("PATCH", "/project", change); };
 
 // Main: the ECU in its loop, the result --------------------------
-let runNote = "", show = {};
-const ICON = { ecu: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", car: "M3 16v-3l2-5a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 4a2 2 0 0 1 1 2v2h-2M9 16h6M5 12h14M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4M17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4", scope: "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0", agent: "M12 4v3M6 8h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1M9.500 12v1.500M14.500 12v1.500M3 12v3M21 12v3" };
+let show = {};
+const ICON = { simulated: "M3 5h18v11H3zM9 20h6M12 16v4M7 11h2l1.500-3 3 5 1.500-2h2", plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4", ecu: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", car: "M3 16v-3l2-5a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 4a2 2 0 0 1 1 2v2h-2M9 16h6M5 12h14M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4M17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4", scope: "M9 4H6a1 1 0 0 0-1 1v4a4 4 0 0 0 8 0V5a1 1 0 0 0-1-1M9 13v2a5 5 0 0 0 10 0v-2M19 9a2 2 0 1 0 .01 0", agent: "M12 4v3M6 8h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1M9.500 12v1.500M14.500 12v1.500M3 12v3M21 12v3" };
 const icon = (n) => h("span", { class: "tile-icon", "aria-hidden": "true" }, h("svg", { viewBox: "0 0 24 24" }, h("path", { d: ICON[n] })));
 const lane = (label, body, value) => h("div", { class: "lane" }, h("span", { class: "lane-name", title: label }, label), h("svg", { viewBox: "0 0 200 24", preserveAspectRatio: "none", "aria-hidden": "true" }, body), h("span", { class: "lane-value" }, value));
 const tick = (x, cls) => h("line", { x1: x, x2: x, y1: 5, y2: 19, class: cls || "tick" });
@@ -115,9 +120,10 @@ function diagnosticArt(p, end) {
 }
 const needs = (c) => c.emulation !== "silent" ? "full" : c.diagnostic ? "read" : "listen";
 async function startRun() {
+  scripts = await api("GET", "/scripts");
   const s = state(), c = s.setup, need = needs(c), level = ["listen", "read", "full"];
   const declared = scripts.diagnostic.find((x) => x.name === c.diagnostic)?.source.match(/^WRITES\s*=\s*\[([^\]]*)\]/m)?.[1].trim();
-  const run = async () => { if (level.indexOf(state().mode) < level.indexOf(need)) await connect(s.project, s.port, need); await api("POST", "/loop", { script: c.emulation, scenario: c.scenario, diagnostic: c.diagnostic, note: runNote, confirmed: Boolean(declared) }); runNote = ""; await reload(); };
+  const run = async () => { if (level.indexOf(state().mode) < level.indexOf(need)) await connect(s.project, s.port, need); await api("POST", "/loop", { script: c.emulation, scenario: c.scenario, diagnostic: c.diagnostic, confirmed: Boolean(declared) }); if (view !== "main") await goto("main"); await reload(); };
   const more = level.indexOf(s.mode) < level.indexOf(need) && !s.simulated;
   if (!declared && !more) return step("run", run)();
   ask(declared ? "This run changes the ECU" : need === "full" ? "Allow sending to the ECU?" : "Allow reading?", h("div", {}, more && h("p", {}, need === "full" ? "The emulator will send messages to the ECU. Only on an isolated test bench, never on a vehicle." : "The app will ask the ECU with services that only read. Nothing is written."), declared && h("p", {}, `The diagnostic script "${c.diagnostic}" may send: ${declared}. Everything else that writes stays blocked.`)), "Allow and run", step("run", run), need === "full" || Boolean(declared));
@@ -127,30 +133,38 @@ async function main() {
   const s = state(), running = s.loop?.state === "running", set = s.setup;
   const edit = (kind) => h("button", { class: "link", onclick: () => { scriptKind = kind; script = set[kind]; goto("project", "Scripts"); } }, "Edit");
   const choose = (label, kind, none, art) => h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, label), edit(kind)), pick(label, [...(none ? [["", none]] : []), ...scripts[kind].map((x) => [x.name, x.name])], set[kind], async (v) => { await configure({ [kind]: v || null }); render(); }, { disabled: running }), art);
-  const note = h("input", { placeholder: "Note for this run (optional)", "aria-label": "Note for the run", value: runNote, disabled: running, oninput: () => { runNote = note.value; } });
   drawnRunning = running; setTimeout(updateMain);
   const end = Math.min(show.scenario?.duration_s ?? 20, show.diagnostic?.duration_s || 20) || 20;
-  return [connectionNote(),
-    card(null, h("div", { class: "row runbar" }, h("button", { class: "primary", id: "run-start", onclick: guard(startRun) }, busy === "run" ? "Starting …" : "Run"), h("button", { id: "run-hold", title: "Freezes the scenario, messages keep running", onclick: guard(async () => { await api("POST", "/loop/hold", { approve: !state().loop.held }); }) }, "Hold"), h("button", { class: "danger", id: "run-stop", onclick: guard(() => api("DELETE", "/loop")) }, "Stop"), h("div", { id: "run-state" }), note, h("button", { onclick: noteObservation }, "Note observation")),
-      h("progress", { id: "run-progress", max: 1, value: 0, "aria-label": "Progress of the run" })),
+  return [
     h("section", { class: "stage", id: "stage", "aria-label": "The ECU on the CAN bus between vehicle emulator and diagnostic manager" },
-      h("div", { class: "tile ecu" }, h("div", { class: "tile-head" }, icon("ecu"), h("div", {}, h("b", {}, "ECU"), h("div", { class: "small muted" }, s.simulated ? "Virtual ECU" : s.adapter)), h("span", { class: "small", id: "flow-received" })), accessSwitch()),
-      h("div", { class: "stub top" }), h("div", { class: "can" }, h("i", { class: "high" }), h("i", { class: "low" }), h("span", { class: "frames down" }), h("span", { class: "frames up" }), h("span", { class: "can-name" }, `CAN ${(s.transport.bitrate || 500000) / 1000} kbit/s`)), h("div", { class: "stub left" }), h("div", { class: "stub right" }),
+      h("div", { class: "tile ecu" }, h("div", { class: "tile-head" }, icon("ecu"), h("div", {}, h("b", {}, "ECU"), h("div", { class: "small muted" }, s.simulated ? "Virtual ECU" : s.adapter)), h("span", { class: "small muted", id: "flow-received" })), accessSwitch()),
+      h("div", { class: "stub top" }), h("div", { class: "can" }, h("span", {}, "CAN"), h("div", { class: "cable" }), h("span", {}, `${(s.transport.bitrate || 500000) / 1000} kbit/s`), h("i", { class: "frames down" }), h("i", { class: "frames up" })), h("div", { class: "stub left" }), h("div", { class: "stub right" }),
       h("div", { class: "tile emu" }, h("div", { class: "tile-head" }, icon("car"), h("div", {}, h("b", {}, "Vehicle emulator"), h("div", { class: "small muted", id: "flow-sent" }))),
         choose("Scenario", "scenario", "none", scenarioArt(show.scenario, show.diagnostic?.duration_s != null)), h("div", { class: "plus", "aria-hidden": "true" }, "on top of"), choose("Emulation script", "emulation", null, emulationArt(show.emulation)), h("div", { class: "part dbc-line" }, h("span", {}, "DBC"), h("b", {}, `revision ${s.dbc_rev}`), h("span", { class: "muted" }, `${show.messages} messages`), go("Open", "project", "DBC"))),
       h("div", { class: "tile diag" }, h("div", { class: "tile-head" }, icon("scope"), h("div", {}, h("b", {}, "Diagnostic manager"), h("div", { class: "small muted", id: "flow-faults" }))),
         choose("Diagnostic script", "diagnostic", "none", diagnosticArt(show.diagnostic, end)), h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "ECU definitions")), variantPick(), h("p", { class: "small muted", style: "margin:6px 0 0" }, `${defs.dids.length} identifiers, ${defs.dtcs.length} trouble codes known`))),
-      h("div", { class: "agent-wire" }), h("div", { class: "tile agent", id: "node-agent" }, icon("agent"), h("div", {}, h("b", {}, "AI agent"), h("div", { class: "small muted" }, `adapts DBC r${s.dbc_rev}, scripts and findings`)))),
+      h("div", { class: "agent-wire" }), h("div", { class: "agent-wire" }), h("div", { class: "tile agent", id: "node-agent" }, h("div", { class: "tile-head" }, icon("agent"), h("div", {}, h("b", {}, "AI agent"), h("div", { class: "small muted" }, `adapts DBC r${s.dbc_rev}, scripts and findings`))))),
     h("div", { id: "report" }), h("div", { id: "charts" })];
 }
 let lastRun = "", drawnRunning = false;
-function updateMain(force) {
-  if (!$("run-state")) return;
-  const s = state(), r = s.loop, on = r?.state === "running", endless = on && r.duration_s == null;
-  if (drawnRunning !== on) { drawnRunning = on; reload().catch((e) => toast(e.message)); return; }  // choices lock during a run and open again after it
-  $("run-state").replaceChildren(h("b", {}, r ? `Run ${r.number} ` : ""), r ? badge(on ? r.held ? "on hold" : "running" : STATES[r.state][0], on ? r.held ? "warn" : "info" : STATES[r.state][1]) : "", on ? r.activity ? ` ${r.activity} …` : ` ${fmt(r.t)} s${endless ? ", until you stop it" : ` of ${fmt(r.duration_s)} s`}` : "");
+// Run, Hold and Stop in the header
+function updateRun() {
+  const r = state().loop, on = r?.state === "running", endless = on && r.duration_s == null, hold = on && r.held;
+  const time = on && (r.activity ? `${r.activity} …` : `${fmt(r.t)} s${endless ? "" : ` of ${fmt(r.duration_s)} s`}`);
+  $("run-state").replaceChildren(...(busy === "run" ? ["Starting …"] : r ? [`Run ${r.number} `, badge(on ? hold ? "on hold" : "running" : STATES[r.state][0], on ? hold ? "warn" : "info" : STATES[r.state][1]), on ? ` ${time}` : ""] : []));
+  if (on && narrow.matches) $("subtitle").textContent = `Run ${r.number}: ${hold ? "on hold, " : ""}${time}`;
   $("run-progress").hidden = !on || endless || !r.duration_s; $("run-progress").value = on ? r.progress : 0;
-  $("run-start").disabled = on || Boolean(busy); $("run-hold").disabled = !on || !r.scenario; $("run-stop").disabled = !on; $("run-hold").textContent = on && r.held ? "Continue" : "Hold";
+  $("run-start").disabled = on || Boolean(busy); $("run-hold").disabled = !on || !r.scenario; $("run-stop").disabled = !on;
+  const label = hold ? "Continue" : "Hold"; $("run-hold").title = hold ? label : "Hold: freezes the scenario, messages keep running"; $("run-hold").setAttribute("aria-label", label); $("run-hold").classList.toggle("active", Boolean(hold));
+}
+const narrow = matchMedia("(max-width:820px)");
+$("run-start").onclick = guard(startRun);
+$("run-hold").onclick = guard(async () => { await api("POST", "/loop/hold", { approve: !state().loop.held }); });
+$("run-stop").onclick = guard(() => api("DELETE", "/loop"));
+function updateMain(force) {
+  if (!$("stage")) return;
+  const s = state(), r = s.loop, on = r?.state === "running";
+  if (drawnRunning !== on) { drawnRunning = on; reload().catch((e) => toast(e.message)); return; }  // choices lock during a run and open again after it
   const ids = (x) => new Set(live.messages.filter((m) => m.sender.startsWith(x)).map((m) => m.id)), received = new Set(live.messages.filter((m) => m.sender === "bus" || m.sender.startsWith("ecu")).map((m) => m.id)).size, faults = r?.faults?.now, sends = on && r.script !== "silent" && !r.activity;
   $("stage").classList.toggle("sending", sends); $("stage").classList.toggle("asking", on && Boolean(r.diagnostic)); $("node-agent").classList.toggle("on", on && r.actor.startsWith("agent"));
   $("flow-sent").textContent = sends ? `${ids("emulator").size - r.muted.length} messages running${r.muted.length ? `, off: ${r.muted.join(", ")}` : ""}` : on ? "sends nothing" : "ready";
@@ -158,7 +172,7 @@ function updateMain(force) {
   $("flow-faults").replaceChildren(...(faults ? [badge(`${faults.filter((d) => d.active).length} active faults`, faults.some((d) => d.active) ? "bad" : "ok"), ` ${faults.length} stored`] : ["ready"]));
   const x = on && !r.activity && r.duration_s ? r.t / r.duration_s * 200 : 0; document.querySelectorAll(".playhead").forEach((l) => { l.setAttribute("x1", x); l.setAttribute("x2", x); l.classList.toggle("on", x > 0); });
   const key = JSON.stringify([r?.number, r?.state, r?.checks, r?.faults, r?.diagnostic_error, r?.error, r?.listen, r?.identify, r?.timeline]);
-  if (key !== lastRun || force || !$("report").childElementCount) { $("report").replaceChildren(...(r ? [card(`Result of run ${r.number}`, reportView(r))] : [])); if (r && !on && (key !== lastRun || !$("charts").childElementCount)) loopCharts().catch((e) => toast(e.message)); lastRun = key; }
+  if (key !== lastRun || force || !$("report").childElementCount) { $("report").replaceChildren(...(r ? [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `Result of run ${r.number}`), h("button", { onclick: noteObservation }, "Note observation")), reportView(r))] : [])); if (r && !on && (key !== lastRun || !$("charts").childElementCount)) loopCharts().catch((e) => toast(e.message)); lastRun = key; }
 }
 const STATES = { running: ["running", "info"], done: ["done", "ok"], error: ["error", "bad"], stopped: ["stopped", "warn"] };
 function listenView(l) {
@@ -226,7 +240,7 @@ async function diagnostics() {
         const extra = a.fields.length ? prompt(`${a.label}: parameters as hex\n` + a.fields.map((f) => `${f.name} (${f.length ? f.length + " bit" : "variable"}${f.unit ? ", " + unit(f.unit) : ""})`).join("\n")) : "";
         if (extra != null) ask(r.name, `${a.label}: send ${a.request} ${extra}?`, "Send", async () => { await uds(a.request + extra, true); render(); }, true); } }, a.label)))); }) : "No routines in this variant.");
   const input = h("input", { class: "mono", placeholder: "22 F1 9E", "aria-label": "UDS request as hex", style: "flex:1", value: rawText, oninput: () => { rawText = input.value; } }), rawBox = h("div", { class: "answer" }, got[clean(rawText)] && answerView(got[clean(rawText)]));
-  return [connectionNote(), accessNote(["Output tests"].includes(sub) ? "full" : mute ? "read" : "full", mute ? "Nothing can be read." : "Output tests and writing are locked."),
+  return [accessNote(["Output tests"].includes(sub) ? "full" : mute ? "read" : "full", mute ? "Nothing can be read." : "Output tests and writing are locked."),
     h("div", { class: "tabs" }, Object.keys(groups).map((g) => h("button", { class: g === sub && "active", onclick: () => { sub = g; render(); } }, g))), body,
     h("details", { class: "card", open: Boolean(rawText) }, h("summary", {}, "Own request for unknown identifiers"), h("div", { class: "row", style: "margin-top:8px" }, input, h("button", { disabled: mute, onclick: guard(async () => { const v = clean(input.value); if (!/^([0-9A-F]{2})+$/.test(v)) throw new Error("Please enter complete hex bytes"); const send = async (c) => { const r = await uds(v, c); rawBox.replaceChildren(...answerView(r), ...(r.dtcs || []).map((d) => dtcView(d))); }; return /^(22|19|3E|10)/.test(v) ? send(false) : confirmSend(v, send); }) }, "Send")), rawBox, h("p", { class: "muted small" }, "Security access and programming are blocked."))];
 }
@@ -294,7 +308,7 @@ async function control() {
   const source = h("select", { "aria-label": "Basis for the other signals", id: "ctrl-base", onchange: () => { base = source.value; localStorage["base." + state().project] = base; } }, own.map((x) => h("option", { selected: x.name === chosenRun }, x.name)));
   const every = (on) => guard(() => sendMessages(Object.fromEntries(all.map(([m]) => [m.name, on]))));
   setTimeout(updateControls);
-  return [connectionNote(), accessNote("full", "Signals cannot be sent."),
+  return [accessNote("full", "Signals cannot be sent."),
     card(null, h("div", { class: "row" }, h("span", { id: "ctrl-state", style: "flex:1" }), source,
       h("button", { class: "primary", id: "ctrl-start", onclick: guard(async () => { await api("POST", "/loop", { script: source.value, note: "Controlled by hand" }); live.state = await api("GET", "/state"); render(); }) }, "Start sending"),
       h("button", { class: "danger", id: "ctrl-stop", onclick: guard(() => api("DELETE", "/loop")) }, "Stop"), h("button", { onclick: noteObservation }, "Note observation")), state().tips.control && h("p", { class: "muted small", style: "margin:8px 0 0" }, state().tips.control)),
@@ -567,13 +581,16 @@ async function render() {
   $("nav").replaceChildren(...Object.entries(VIEWS).map(([k, [label, , icon]]) => h("button", { class: `nav-item ${k === view ? "active" : ""}`, "aria-current": k === view && "page", onclick: () => { if (k === "runs") sessionId = null; goto(k); } }, h("span", { class: "nav-icon" }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: icon }))), label)));
   try { const out = await VIEWS[view][1](); if (mine === turn) { $("content").replaceChildren(h("div", { id: "approvals" }), ...out.flat(9).filter(Boolean)); header(true); } } catch (e) { toast(e.message); }
 }
-let approvalKey = "";
+let approvalKey = "", shownBadges = "";
 function header(force) {
   const s = state();
   $("subtitle").textContent = `${s.profile_name} · ${s.adapter}`;
-  $("badges").replaceChildren(badge(s.simulated ? "Simulation" : "Real bus", s.simulated ? "info" : "bad"), h("span", { class: "badge opt" }, ACCESS[s.mode][0]));
-  if (s.adapter_error) $("badges").append(badge(s.adapter_error, "bad"));
-  if (!s.simulated && s.mode !== "listen") $("badges").append(h("button", { onclick: guard(async () => { live.state = await api("POST", "/agent-access", { approve: !s.agent_allowed }); header(true); }) }, s.agent_allowed ? "Lock agent" : "Allow agent"));
+  updateRun();
+  const shown = JSON.stringify([s.simulated, s.adapter, s.mode, s.adapter_error, s.agent_allowed]);
+  if (force || shown !== shownBadges) { shownBadges = shown;  // not on every live update, or a click could hit a button that was just replaced
+    $("badges").replaceChildren(h("button", { class: `connection ${s.simulated ? "info" : "bad"}`, title: `${s.simulated ? "Simulated session" : "Real hardware"}: ${s.adapter}. Click to change the connection`, "aria-label": `Connection: ${s.simulated ? "simulation" : "real hardware"}`, onclick: guard(chooseConnection) }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: s.simulated ? ICON.simulated : ICON.plug })), h("span", {}, s.simulated ? "Simulation" : "Hardware")), h("span", { class: "badge opt" }, ACCESS[s.mode][0]));
+    if (s.adapter_error) $("badges").append(badge(s.adapter_error, "bad"));
+    if (!s.simulated && s.mode !== "listen") $("badges").append(h("button", { onclick: guard(async () => { live.state = await api("POST", "/agent-access", { approve: !s.agent_allowed }); header(true); }) }, s.agent_allowed ? "Lock agent" : "Allow agent")); }
   const open = s.approvals.filter((a) => a.state === "pending"), key = JSON.stringify(open);
   if (force || key !== approvalKey) { approvalKey = key;
     $("approvals")?.replaceChildren(...open.map((a) => h("section", { class: "card approval" }, h("div", { class: "row" }, h("div", { style: "flex:1" }, h("b", {}, `${who(a.actor)} wants to write: `), mono(a.request), h("br"), h("span", { class: "muted" }, a.reason || "No reason given")),
