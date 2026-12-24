@@ -97,6 +97,10 @@ class Session:
     def sample(self, source, name, value, t=None):
         self._put(("samples", (t or time.time(), source, name, float(value))))
 
+    @property
+    def opened(self):
+        return self._thread is not None
+
     def flush(self):
         if not self._thread:
             return
@@ -167,6 +171,16 @@ class SessionStore:
         try:
             rows = db.execute(f"SELECT * FROM {table} {clause} ORDER BY n LIMIT ? OFFSET ?", (*args, min(limit, 5000), offset))
             return [self._row(table, r) for r in rows]
+        finally:
+            db.close()
+
+    def frames(self, session_id, after=0.0, ids=None):
+        """All frames after a point in time as (t, sender, origin, can_id, ext, data), one by one."""
+        db = self._open(session_id)
+        try:
+            db.row_factory = None
+            where = f" AND can_id IN ({','.join('?' * len(ids))})" if ids else ""
+            yield from db.execute(f"SELECT t,sender,origin,can_id,ext,data FROM frames WHERE t>?{where} ORDER BY n", (after, *(ids or ())))
         finally:
             db.close()
 

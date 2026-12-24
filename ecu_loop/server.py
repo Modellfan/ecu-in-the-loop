@@ -270,6 +270,15 @@ def create(app, human_token, agent_token, earlier=()):
     def bus(_=Depends(actor)):
         return {"messages": app.bus.overview(), "recent": [f.json() for f in list(app.bus.recent)[-100:]]}
 
+    # The live bus and every log are evaluated the same way: sid is "live" or the ID of a log
+    @api.get("/api/traffic/{sid}")
+    def traffic(sid: str, _=Depends(actor)):
+        return app.traffic(sid)
+
+    @api.get("/api/traffic/{sid}/signals")
+    def traffic_signals(sid: str, names: str, last: float | None = None, points: int = 1500, _=Depends(actor)):
+        return app.traces(sid, [n for n in names.split(",") if n], last, max(10, min(points, 5000)))
+
     @api.get("/api/dbc")
     def dbc(_=Depends(actor)):
         return {"history": app.dbc.history(), **app.dbc.describe()}

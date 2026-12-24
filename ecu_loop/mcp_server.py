@@ -53,6 +53,19 @@ def bus_messages() -> dict:
 
 
 @mcp.tool()
+def bus_summary(session: str = "live") -> dict:
+    """Every message of the live bus or of a log with count, cycle and, read with the DBC, the smallest and largest value of each signal.
+    session: "live" or the ID of a log. Start here to see what changed during a run."""
+    return call("GET", f"/traffic/{session}")
+
+
+@mcp.tool()
+def signal_course(names: list[str], session: str = "live", last_s: float | None = None) -> dict:
+    """Course of signals over time from the recorded frames, e.g. ["AGA_01.AGA_Verstaerker_Mute"]. Thinned to at most 200 points per signal."""
+    return call("GET", f"/traffic/{session}/signals", names=",".join(names), last=last_s, points=200)
+
+
+@mcp.tool()
 def dbc_read(rev: int | None = None) -> dict:
     """DBC revisions and signals. With rev: the full text and the diff to its predecessor."""
     return call("GET", f"/dbc/{rev}" if rev else "/dbc")

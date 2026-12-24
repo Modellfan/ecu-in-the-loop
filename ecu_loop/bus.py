@@ -35,6 +35,7 @@ class Bus:
         self.adapter, self.mode = adapter, mode
         self.session = None
         self.recent = deque(maxlen=400)
+        self.history, self.number, self.epoch = deque(maxlen=20000), 0, 0  # numbered, for the evaluation of the live bus
         self.stats = {}
         self._listeners = []
         self._lock = threading.Lock()
@@ -59,6 +60,8 @@ class Bus:
     def _publish(self, frame):
         with self._lock:
             self.recent.append(frame)
+            self.number += 1
+            self.history.append((self.number, frame))
             entry = self.stats.setdefault((frame.can_id, frame.ext, frame.sender), {"count": 0, "last": 0, "period_ms": None})
             if entry["count"]:
                 gap = (frame.t - entry["last"]) * 1000
@@ -74,6 +77,18 @@ class Bus:
         with self._lock:
             self.stats.clear()
             self.recent.clear()
+            self.history.clear()
+            self.epoch += 1
+
+    def after(self, number):
+        """Frames after `number` and whether some of them are already gone from memory."""
+        with self._lock:
+            out = []
+            for item in reversed(self.history):
+                if item[0] <= number:
+                    break
+                out.append(item)
+            return out[::-1], self.number - number > len(out)
 
     def overview(self):
         with self._lock:

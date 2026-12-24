@@ -295,7 +295,7 @@ async function diagnostics() {
   else if (sub === "Fault memory") { const r = got["1902FF"], clear = got["14FFFFFF"];
     body = [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, r?.dtcs ? `${r.dtcs.length} stored, ${r.dtcs.filter((d) => d.active).length} active` : "Fault memory"), h("button", { class: "primary", disabled: mute, onclick: guard(async () => { await uds("1902FF"); render(); }) }, "Read"),
       h("button", { class: "danger", disabled: locked, onclick: () => ask("Clear fault memory", "All entries and their environment data will be lost in the ECU.", "Clear", async () => { const c = await uds("14FFFFFF", true); toast(c.result === "positive" ? "Fault memory cleared" : `Not cleared: ${c.text || "no answer"}`); await uds("1902FF"); render(); }, true) }, "Clear")),
-      !r ? h("p", { class: "muted" }, "Not read yet.") : !r.dtcs ? h("p", {}, badge(r.text, "bad")) : [h("p", { class: "small muted" }, `Read at ${clock(r.t).slice(0, 8)}`, r.simulated && " · simulated"), r.dtcs.length ? r.dtcs.slice().sort((a, b) => b.active - a.active).map((d) => { const ask6 = ["01", "02"].map((n) => `1906${d.code.slice(2)}${n}`); return dtcView(d, [h("button", { disabled: mute, onclick: guard(async () => { for (const q of ask6) await uds(q); render(); }) }, "Conditions"), ask6.some((q) => got[q]) && h("div", { class: "small" }, "Conditions when it was set (raw, layout not decoded yet):", ask6.map((q, i) => got[q] && h("div", { class: "mono" }, `record ${i + 1}: ${got[q].result === "positive" ? got[q].response.slice(18) || "empty" : got[q].text}`)))]); }) : h("p", {}, badge("No trouble code stored", "ok"))]),
+      !r ? h("p", { class: "muted" }, "Not read yet.") : !r.dtcs ? h("p", {}, badge(r.text, "bad")) : [h("p", { class: "small muted" }, `Read at ${clock(r.t).slice(0, 8)}`, r.simulated && " · simulated", r.untested?.length > 0 && ` · ${r.untested.length} more codes not tested by the ECU yet`), r.dtcs.length ? r.dtcs.slice().sort((a, b) => b.active - a.active).map((d) => { const ask6 = ["01", "02"].map((n) => `1906${d.code.slice(2)}${n}`); return dtcView(d, [h("button", { disabled: mute, onclick: guard(async () => { for (const q of ask6) await uds(q); render(); }) }, "Conditions"), ask6.some((q) => got[q]) && h("div", { class: "small" }, "Conditions when it was set (raw, layout not decoded yet):", ask6.map((q, i) => got[q] && h("div", { class: "mono" }, `record ${i + 1}: ${got[q].result === "positive" ? got[q].response.slice(18) || "empty" : got[q].text}`)))]); }) : h("p", {}, badge("No trouble code stored", "ok"))]),
       h("details", { class: "card" }, h("summary", {}, `All ${defs.dtcs.length} trouble codes this variant can report`), table(["Code", "Meaning"], defs.dtcs.map((d) => h("tr", {}, cell(mono(d.sae || d.wire || "–")), cell(d.text || "–", " ", d.status !== "source_verified" && evidence(d.status))))))]; }
   else body = card(null, h("p", { class: "muted" }, "Every start is confirmed individually."), defs.routines.length ? defs.routines.map((r) => { const requests = r.actions.map((a) => clean(a.request)), last = Object.values(got).filter((x) => requests.some((q) => clean(x.request).startsWith(q))).sort((a, b) => b.t - a.t)[0];
     return h("div", { class: "item did" }, h("div", {}, r.name, h("br"), h("small", { class: "muted mono" }, r.id)), h("div", { class: "answer" }, last ? answerView(last) : h("span", { class: "muted small" }, r.actions.every((a) => a.blocked) ? "part of flash programming, blocked" : "not started yet")),
@@ -445,35 +445,93 @@ function noteObservation() {
 }
 
 // Runs: what was done, with setup, result and log ----------------------------
-// Live bus: one row per message, opened it shows the signals. Built once and then only filled, so that a click never hits a row that was just replaced
-const busOpen = new Set(); let busShape = null;
-const busKey = (m) => `${m.sender}/${m.ext ? "x" : ""}${m.id}`;
+// Messages of the bus: the same view for the live bus and for a log. One row per message, opened it shows the signals.
+// Built once and then only filled, so that a click never hits a row that was just replaced
+const busOpen = new Set(), plotted = new Set(); let bus = null;
+const busKey = (m) => `${m.sender}/${m.ext ? "x" : ""}${m.id}`, isAuto = (n) => /_(BZ|CRC)$/.test(n);
 const defOf = (m) => signals?.messages.find((d) => d.id === (m.id ?? m.can_id) && Boolean(d.ext) === Boolean(m.ext));
 const applies = (s, d, data) => { if (!s.mux) return true; const by = d.signals.find((x) => x.name === s.mux[0]); return !by || s.mux[1].includes(rawOf(by, data)); };
 const plainText = (t) => t.replace(/_+/g, " ");
-const signalsTable = (d, data) => h("div", { class: "decoded" }, table(["Signal", "Value", "Meaning"], d.signals.map((s) => h("tr", { "data-signal": s.name, hidden: !applies(s, d, data) }, cell(s.name), cell(h("b", {}, plainText(valueOf(s, data)))), cell(h("small", { class: "muted" }, s.comment || (/_CRC$/.test(s.name) ? "Checksum" : /_BZ$/.test(s.name) ? "Rolling counter" : "")))))));
-function updateBus() {
-  const box = $("bus"), list = live.messages; if (!box || !signals) return;
-  const shape = JSON.stringify([signals.rev, list.map((m) => [busKey(m), busOpen.has(busKey(m))])]);
-  if (shape !== busShape) { busShape = shape;
-    const toggle = (k) => () => { busOpen.has(k) ? busOpen.delete(k) : busOpen.add(k); updateBus(); [...box.querySelectorAll("[data-toggle]")].find((b) => b.dataset.toggle === k)?.focus(); };
-    box.replaceChildren(list.length ? table(["Message", "Sender", "Data", "Cycle", "Count", "Origin"], list.flatMap((m) => { const k = busKey(m), d = defOf(m), open = d && busOpen.has(k);
-      return [h("tr", { "data-row": k }, cell(d ? h("button", { class: "link fold", "data-toggle": k, "aria-expanded": String(Boolean(open)), onclick: toggle(k) }, h("span", { "aria-hidden": "true" }, open ? "▾ " : "▸ "), mono(hex(m.id, m.ext)), ` ${d.name}`) : [mono(hex(m.id, m.ext)), " ", h("small", { class: "muted" }, m.sender === "diagnostics" || m.id === parseInt(state().transport.response_id, 16) ? "diagnosis" : "not in the DBC")]),
-        cell(badge(m.sender, m.sender === "emulator" ? "info" : m.sender === "diagnostics" ? "warn" : "")), cell(h("span", { class: "mono", "data-f": "data" })), h("td", { class: "num", "data-f": "cycle" }), h("td", { class: "num", "data-f": "count" }), cell(h("small", { class: "muted", "data-f": "origin" }))),
-        open && h("tr", { "data-open": k }, h("td", { colspan: 6 }, signalsTable(d, bytesOf(m))))].filter(Boolean); })) : h("p", { class: "muted" }, "None yet. Start a run or connect an ECU that sends on its own.")); }
-  const put = (el, t) => { if (el && el.textContent !== t) el.textContent = t; }, rows = Object.fromEntries([...box.querySelectorAll("[data-row]")].map((r) => [r.dataset.row, r])), opened = Object.fromEntries([...box.querySelectorAll("[data-open]")].map((r) => [r.dataset.open, r]));
-  for (const m of list) { const k = busKey(m), f = (n) => rows[k]?.querySelector(`[data-f=${n}]`);
-    put(f("data"), m.data); put(f("cycle"), m.period_ms ? fmt(Math.round(m.period_ms)) + " ms" : "–"); put(f("count"), fmt(m.count)); put(f("origin"), m.origin || "");
-    if (opened[k]) { const d = defOf(m), data = bytesOf(m); opened[k].querySelectorAll("[data-signal]").forEach((r) => { const s = d.signals.find((x) => x.name === r.dataset.signal); r.hidden = !applies(s, d, data); put(r.querySelector("b"), plainText(valueOf(s, data))); }); } }
+const varies = (r) => r && r.min !== r.max;
+function rangeText(s, r) {
+  if (!r) return "–"; if (!varies(r)) return "constant";
+  if (Object.keys(s.choices).length && r.seen) return r.seen.map((x) => plainText(s.choices[x] || String(x))).join(", ");
+  return `${fmt(r.min)} to ${fmt(r.max)} ${unit(s.unit)}`.trim();
 }
+function signalsTable(m, d) {
+  const data = bytesOf(m), range = bus.stats[busKey(m)]?.signals || {};
+  return h("div", { class: "decoded" }, table(["Plot", "Signal", bus.live ? "Value" : "Last value", "Min to max", "Meaning"], d.signals.map((s) => { const full = `${d.name}.${s.name}`;
+    return h("tr", { "data-signal": s.name }, cell(h("input", { type: "checkbox", checked: plotted.has(full), "aria-label": `Plot ${s.name}`, onchange: (e) => { e.target.checked ? plotted.add(full) : plotted.delete(full); bus.drawn = 0; drawTracks(); } })), cell(s.name),
+      cell(h("b", {}, applies(s, d, data) ? plainText(valueOf(s, data)) : "–")), h("td", { class: varies(range[s.name]) && !isAuto(s.name) ? "varies" : "muted", "data-range": "" }, rangeText(s, range[s.name])), cell(h("small", { class: "muted" }, s.comment || (/_CRC$/.test(s.name) ? "Checksum" : /_BZ$/.test(s.name) ? "Rolling counter" : "")))); })));
+}
+const logSignals = (d, data) => h("div", { class: "decoded" }, table(["Signal", "Value"], d.signals.filter((s) => applies(s, d, data)).map((s) => h("tr", {}, cell(s.name), cell(h("b", {}, plainText(valueOf(s, data))))))));
+const changing = (m) => { const l = Object.entries(m?.signals || {}).filter(([n, r]) => varies(r) && !isAuto(n)).map(([n]) => n); return l.length ? `changes: ${l.slice(0, 3).join(", ")}${l.length > 3 ? ` and ${l.length - 3} more` : ""}` : m && !m.name && m.payloads > 1 ? `${m.payloads} different contents` : ""; };
+function updateBus() {
+  const box = $("bus"); if (!box || !signals || !bus) return;
+  const list = bus.live ? live.messages : bus.list, shape = JSON.stringify([signals.rev, list.map((m) => [busKey(m), busOpen.has(busKey(m))])]);
+  if (shape !== bus.shape) { bus.shape = shape;
+    const toggle = (k) => () => { busOpen.has(k) ? busOpen.delete(k) : busOpen.add(k); updateBus(); [...box.querySelectorAll("[data-toggle]")].find((b) => b.dataset.toggle === k)?.focus(); };
+    box.replaceChildren(list.length ? table(["Message", "Sender", bus.live ? "Data" : "Last data", "Cycle", "Count", "Origin"], list.flatMap((m) => { const k = busKey(m), d = defOf(m), open = d && busOpen.has(k);
+      return [h("tr", { "data-row": k }, cell(d ? h("button", { class: "link fold", "data-toggle": k, "aria-expanded": String(Boolean(open)), onclick: toggle(k) }, h("span", { "aria-hidden": "true" }, open ? "▾ " : "▸ "), mono(hex(m.id, m.ext)), ` ${d.name}`) : [mono(hex(m.id, m.ext)), " ", h("small", { class: "muted" }, m.sender === "diagnostics" || m.id === parseInt(state().transport.response_id, 16) ? "diagnosis" : "not in the DBC")], h("div", { class: "small varies", "data-f": "changes" })),
+        cell(badge(m.sender, m.sender === "emulator" ? "info" : m.sender === "diagnostics" ? "warn" : "")), cell(h("span", { class: "mono", "data-f": "data" })), h("td", { class: "num", "data-f": "cycle" }), h("td", { class: "num", "data-f": "count" }), cell(h("small", { class: "muted", "data-f": "origin" }))),
+        open && h("tr", { "data-open": k }, h("td", { colspan: 6 }, signalsTable(m, d)))].filter(Boolean); })) : h("p", { class: "muted" }, bus.live ? "None yet. Start a run or connect an ECU that sends on its own." : "No message was recorded.")); }
+  const put = (el, t) => { if (el && el.textContent !== t) el.textContent = t; }, by = (n) => Object.fromEntries([...box.querySelectorAll(`[data-${n}]`)].map((r) => [r.dataset[n], r])), rows = by("row"), opened = by("open");
+  for (const m of list) { const k = busKey(m), f = (n) => rows[k]?.querySelector(`[data-f=${n}]`), stat = bus.stats[k];
+    put(f("data"), m.data); put(f("cycle"), m.period_ms ? fmt(Math.round(m.period_ms)) + " ms" : "–"); put(f("count"), fmt(m.count)); put(f("origin"), m.origin || ""); put(f("changes"), changing(stat));
+    if (stat?.gaps_ms && f("cycle")) f("cycle").title = `Shortest gap ${fmt(stat.gaps_ms[0])} ms, longest ${fmt(stat.gaps_ms[1])} ms`;
+    if (opened[k]) { const d = defOf(m), data = bytesOf(m); opened[k].querySelectorAll("[data-signal]").forEach((r) => { const s = d.signals.find((x) => x.name === r.dataset.signal), range = stat?.signals[s.name], cellOf = r.querySelector("[data-range]");
+      put(r.querySelector("b"), applies(s, d, data) ? plainText(valueOf(s, data)) : "–"); put(cellOf, rangeText(s, range)); cellOf.className = varies(range) && !isAuto(s.name) ? "varies" : "muted"; }); } }
+}
+// Ranges and plots come from the service, which has seen every frame. The page itself only sees a few per second
+async function followBus() {
+  const b = bus; if (!b?.live || b.busy || !$("bus") || Date.now() < b.next) return; b.busy = true; const t = Date.now();
+  try { const r = await api("GET", "/traffic/live"); b.stats = Object.fromEntries(r.messages.map((m) => [busKey(m), m])); if (b === bus) { updateBus(); await drawTracks(); } } catch (e) { console.warn(e.message); } finally { b.busy = false; b.next = Date.now() + Math.max(1000, 5 * (Date.now() - t)); }
+}
+async function drawTracks() {
+  const box = $("tracks"), b = bus; if (!box || !b) return;
+  $("tracks-card").hidden = !plotted.size; if (!plotted.size) { box.replaceChildren(); return; }
+  const known = [...plotted].filter((n) => { const i = n.indexOf("."), m = signals.messages.find((x) => x.name === n.slice(0, i)); return m?.signals.some((x) => x.name === n.slice(i + 1)); });
+  const turn = b.drawing = (b.drawing || 0) + 1, r = known.length ? await api("GET", `/traffic/${b.sid}/signals?names=${encodeURIComponent(known.join(","))}${b.last ? `&last=${b.last}` : ""}`) : { signals: [] };
+  if (bus !== b || b.drawing !== turn || box.matches(":hover") && b.live && b.drawn) return;  // do not pull the picture away from under the pointer
+  b.drawn = 1; b.tracks = r.signals; const missing = known.filter((n) => !r.signals.some((x) => x.name === n));
+  box.replaceChildren(...[r.signals.length > 0 && tracks(r.signals, box.clientWidth || 600), missing.length > 0 && h("p", { class: "small muted" }, `Not on the bus here: ${missing.join(", ")}`)].filter(Boolean));
+}
+// One signal below the other with a common time axis: different units never share a scale
+function tracks(list, W) {
+  const L = 8, R = 8, HEAD = 22, BODY = 64, H = HEAD + BODY + 10, t0 = Math.min(...list.map((s) => s.points[0][0])), t1 = Math.max(...list.map((s) => s.points.at(-1)[0]), t0 + 0.1), X = (t) => L + (t - t0) / (t1 - t0) * (W - L - R), total = H * list.length + 20;
+  const text = (s, v) => { const c = s.choices[String(v)] ?? s.choices[v.toFixed(1)]; return c ? `${plainText(c)} (${fmt(v)})` : `${fmt(v)} ${unit(s.unit)}`.trim(); }, at = (s, t) => { let v = null; for (const p of s.points) { if (p[0] > t) break; v = p[1]; } return v; };
+  const several = (s) => list.filter((x) => x.name === s.name).length > 1;
+  const cross = h("line", { y1: HEAD, y2: total - 20, stroke: "#5b6370", visibility: "hidden" }), now = h("text", { y: total - 5, "text-anchor": "middle", class: "now", visibility: "hidden" }), values = [];
+  const svg = h("svg", { width: W, height: total, role: "img", "aria-label": `Course of ${list.map((s) => s.name).join(", ")}` }, list.map((s, i) => { const top = i * H + HEAD, span = s.max - s.min, Y = (v) => span ? top + BODY - 5 - (v - s.min) / span * (BODY - 10) : top + BODY / 2;
+      let path = ""; s.points.forEach(([t, v], k) => { path += k ? `H${X(t).toFixed(1)}V${Y(v).toFixed(1)}` : `M${X(t).toFixed(1)} ${Y(v).toFixed(1)}`; });
+      const value = h("text", { x: W - R, y: top - 7, "text-anchor": "end", class: "now" }, span ? `${text(s, s.min)} to ${text(s, s.max)}` : `constant ${text(s, s.min)}`); values.push([s, value, value.textContent]);
+      return [h("rect", { x: L, y: top, width: W - L - R, height: BODY, fill: "#f7f9fb" }), h("text", { x: L, y: top - 7, class: "track-name" }, s.name.split(".")[1] + (several(s) ? ` (${s.sender})` : "")), value, h("path", { d: path, fill: "none", stroke: "#0f6cbd", "stroke-width": 2, "stroke-linejoin": "round" })]; }),
+    [0, 0.5, 1].map((f) => h("text", { x: X(t0 + (t1 - t0) * f), y: total - 5, "text-anchor": f === 1 ? "end" : f ? "middle" : "start", class: "axis" }, `${fmt(Math.round((t1 - t0) * f * 10) / 10)} s`)), cross, now);
+  svg.addEventListener("pointermove", (e) => { const x = Math.min(W - R, Math.max(L, (e.clientX - svg.getBoundingClientRect().left) / svg.getBoundingClientRect().width * W)), t = t0 + (x - L) / (W - L - R) * (t1 - t0);
+    cross.setAttribute("x1", x); cross.setAttribute("x2", x); now.setAttribute("x", Math.min(W - 30, Math.max(30, x))); now.textContent = `${fmt(Math.round((t - t0) * 100) / 100)} s`; [cross, now].forEach((el) => el.setAttribute("visibility", "visible")); svg.classList.add("reading"); values.forEach(([s, el]) => { const v = at(s, t); el.textContent = v == null ? "not received yet" : text(s, v); }); });
+  svg.addEventListener("pointerleave", () => { [cross, now].forEach((el) => el.setAttribute("visibility", "hidden")); svg.classList.remove("reading"); values.forEach(([, el, t]) => { el.textContent = t; }); });
+  return svg;
+}
+// The card for a log or, without one, for the live bus
+async function busCard(sid = "live") {
+  const on = sid === "live"; let r; [signals, r] = await Promise.all([api("GET", "/dbc"), api("GET", `/traffic/${sid}`)]);
+  bus = { sid, live: on, list: r.messages, stats: Object.fromEntries(r.messages.map((m) => [busKey(m), m])), shape: null, next: 0, last: null };
+  setTimeout(() => { updateBus(); drawTracks().catch((e) => toast(e.message)); });
+  const window_ = h("select", { "aria-label": "Time shown", onchange: () => { bus.last = Number(window_.value) || null; bus.drawn = 0; drawTracks().catch((e) => toast(e.message)); } }, [["", on ? "Everything so far" : "Whole log"], ["10", "Last 10 s"], ["60", "Last 60 s"]].map(([v, t]) => h("option", { value: v }, t)));
+  return [h("section", { class: "card", id: "tracks-card", hidden: !plotted.size }, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, "Plot"), window_, h("button", { onclick: () => { plotted.clear(); $("bus").querySelectorAll("input:checked").forEach((x) => { x.checked = false; }); drawTracks(); } }, "Clear")), h("div", { id: "tracks" })),
+    card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, "Messages on the bus"), h("button", { onclick: () => { const l = (bus.live ? live.messages : bus.list).filter(defOf), all = l.every((m) => busOpen.has(busKey(m))); l.forEach((m) => all ? busOpen.delete(busKey(m)) : busOpen.add(busKey(m))); updateBus(); } }, "Open or close all")),
+      h("p", { class: "small muted" }, `Open a message to see its signals and tick the ones to plot. Read with DBC revision ${signals.rev}.`), h("div", { id: "bus" }))];
+}
+// Older logs also list codes whose test never ran
+const isFault = (d) => (d.status & ~0x50) !== 0;
 function reportView(r) {
-  const list = (title, l, kind) => l.length > 0 && h("p", {}, badge(title, kind), " ", l.map((d) => `${d.sae || d.code} ${d.text || ""} (${d.active ? "active" : "stored only"})`).join(", "));
+  const list = (title, all, kind) => { const l = all.filter(isFault); return l.length > 0 && h("p", {}, badge(title, kind), " ", l.map((d) => `${d.sae || d.code} ${d.text || ""} (${d.active ? "active" : "stored only"})`).join(", ")); }, faults = r.dtcs && [...r.dtcs.new, ...r.dtcs.remaining].filter(isFault), untested = r.faults?.untested ?? (r.dtcs ? r.dtcs.remaining.length + r.dtcs.new.length - faults.length : 0);
   return [h("p", {}, badge(...(r.held ? ["on hold", "warn"] : STATES[r.state])), ` ${[r.scenario, r.script === "silent" ? "nothing sent" : r.script].filter(Boolean).join(" on ")}, DBC r${r.dbc_rev}, started by ${who(r.actor)} `, r.simulated && evidence("simulated")), r.error && h("p", {}, badge("error", "bad"), " ", r.error), !r.error && r.diagnostic_error && h("p", {}, badge("error", "bad"), " ", r.diagnostic_error),
     r.not_sent?.length > 0 && h("p", {}, badge("no effect", "warn"), ` The scenario changes ${r.not_sent.join(", ")}, but the emulation script does not send it.`),
     r.identify && identifyView(r.identify), r.listen && listenView(r.listen), r.timeline?.length > 0 && timelineView(r.timeline), r.state === "running" && r.sounds?.length > 0 && [h("h4", {}, "When the sound changed"), soundChanges(r.sounds.slice(-20))],
     r.answers?.length > 0 && answersView(r.answers),
     r.checks.length > 0 && table(["Signal", "Last sent", "Last read", "Largest deviation", "Ratio", "Result"], r.checks.map((c) => h("tr", {}, cell(c.signal, h("br"), h("small", { class: "muted mono" }, c.did)), num(fmt(c.sent)), num(fmt(c.read)), num(fmt(c.worst)), num(fmt(c.ratio)), cell(badge(c.ok ? "match" : c.text || "deviates", c.ok ? "ok" : "bad"))))),
-    r.dtcs ? [list("New trouble codes", r.dtcs.new, "bad"), list("Gone", r.dtcs.gone, "ok"), list("Remaining", r.dtcs.remaining, "warn"), !r.dtcs.new.length && !r.dtcs.remaining.length && h("p", {}, badge("No trouble code stored", "ok"))] : r.state !== "running" && h("p", { class: "muted" }, r.diagnostic ? "The fault memory gave no answer." : "The fault memory was not read, no diagnostic script was chosen.")];
+    r.dtcs ? [list("New trouble codes", r.dtcs.new, "bad"), list("Gone", r.dtcs.gone, "ok"), list("Remaining", r.dtcs.remaining, "warn"), !faults.length && h("p", {}, badge("No trouble code stored", "ok")), untested > 0 && h("p", { class: "small muted" }, `${untested} more codes have not been tested by the ECU yet. That is no fault.`)] : r.state !== "running" && h("p", { class: "muted" }, r.diagnostic ? "The fault memory gave no answer." : "The fault memory was not read, no diagnostic script was chosen.")];
 }
 async function loopCharts() { const box = $("charts"), sid = state().loop?.session; if (!box || !sid) return; const [series, sound] = await Promise.all([api("GET", `/sessions/${sid}/series`), api("GET", `/sessions/${sid}/sound`)]); box.replaceChildren(...[soundView(sound), charts(series)].flat().filter(Boolean)); }
 // Versions before runs opened a log with every connection. Those that stayed empty are left out.
@@ -496,8 +554,8 @@ const readingView = (r) => card(`${r.group}, read at ${clock(r.t).slice(0, 8)}`,
 async function runDetail(s) {
   const q = new URLSearchParams({ limit: 200, offset: logOffset }); if (logTable === "frames" && logSender) q.set("sender", logSender);
   const [sound, rows, series] = await Promise.all([api("GET", `/sessions/${s.id}/sound`), api("GET", `/sessions/${s.id}/${logTable}?${q}`), api("GET", `/sessions/${s.id}/series`)]);
-  if (logTable === "frames") signals = await api("GET", "/dbc");
-  const opened = (r, d) => { const box = h("details", { class: "frame" }, h("summary", {}, mono(r.data))); box.addEventListener("toggle", () => { if (box.open && box.childElementCount === 1) box.append(signalsTable(d, bytesOf(r))); }); return box; };
+  const messages = await busCard(s.id);
+  const opened = (r, d) => { const box = h("details", { class: "frame" }, h("summary", {}, mono(r.data))); box.addEventListener("toggle", () => { if (box.open && box.childElementCount === 1) box.append(logSignals(d, bytesOf(r))); }); return box; };
   const views = {
     uds: () => table(["Time", "Who", "Request", "Response", "Duration", "Result"], rows.map((r) => h("tr", {}, cell(clock(r.t)), cell(who(r.actor)), cell(mono(r.request)), cell(mono(r.response || "–")), num(fmt(r.ms) + " ms"), cell(r.result.fields?.map((f) => `${f.name}: ${f.label ?? fmt(f.value)} ${f.unit}`).join(", ") || r.result.dtcs?.map((d) => d.sae || d.code).join(", ") || r.result.text || r.result.result)))),
     frames: () => table(["Time", "Sender", "Message", "Data", "Origin"], rows.map((r) => { const d = defOf({ can_id: r.can_id, ext: r.ext }); return h("tr", {}, cell(clock(r.t)), cell(r.sender), cell(mono(hex(r.can_id, r.ext)), d && ` ${d.name}`), cell(d ? opened(r, d) : mono(r.data)), cell(h("small", { class: "muted" }, r.origin))); })),
@@ -507,8 +565,8 @@ async function runDetail(s) {
   const source = (label, name, text) => text && h("details", {}, h("summary", {}, `${label}: ${name}`), h("pre", { class: "diff" }, text));
   return [card(null, h("div", { class: "row" }, h("button", { onclick: () => { sessionId = null; render(); } }, "All entries"), h("b", { style: "flex:1" }, `${logTitle(s)} `, h("span", { class: "muted small" }, s.meta.note)), st && h("button", { class: "primary", onclick: again }, "Use this setup again"))),
     s.end && card("Result", reportView(s.end)), st && card("Setup of this run", source("Scenario", st.scenario, st.scenario_source), source("Emulation script", st.script, st.source), source("Diagnostic script", st.diagnostic, st.diagnostic_source), h("p", { class: "small muted" }, `DBC revision ${st.dbc_rev} · scripts as they were at the start of the run`)),
-    s.readings.map(readingView), h("div", {}, soundView(sound), charts(series)),
-    card("Log", h("div", { class: "tabs" }, Object.entries({ uds: "Diagnostics", frames: "CAN frames", events: "Events" }).map(([k, l]) => h("button", { class: k === logTable && "active", onclick: () => { logTable = k; logOffset = 0; render(); } }, `${l} (${fmt(s.counts[k])})`)),
+    s.readings.map(readingView), s.kind === "run" && !s.meta.simulated && !sound && h("p", { class: "small muted" }, "No sound was recorded in this run."), h("div", {}, soundView(sound), charts(series)), messages,
+    card("Log", h("div", { class: "tabs" }, Object.entries({ uds: "Diagnostics", frames: "Single frames", events: "Events" }).map(([k, l]) => h("button", { class: k === logTable && "active", onclick: () => { logTable = k; logOffset = 0; render(); } }, `${l} (${fmt(s.counts[k])})`)),
       logTable === "frames" && h("select", { "aria-label": "Sender", onchange: (e) => { logSender = e.target.value; logOffset = 0; render(); } }, h("option", { value: "" }, "All senders"), Object.keys(s.senders).map((x) => h("option", { selected: x === logSender }, x))), h("button", { onclick: download }, "As CSV")),
       views[logTable](), h("div", { class: "row end" }, h("button", { disabled: !logOffset, onclick: () => { logOffset -= 200; render(); } }, "Back"), h("button", { disabled: rows.length < 200, onclick: () => { logOffset += 200; render(); } }, "Next")))];
 }
@@ -542,9 +600,7 @@ async function scriptPage() {
   return [card(null, h("div", { class: "row choice" }, Object.entries(KIND).map(([k, [label]]) => h("button", { class: k === scriptKind && "active", "aria-pressed": String(k === scriptKind), onclick: () => { scriptKind = k; script = null; render(); } }, label))), h("p", { class: "muted" }, KIND[scriptKind][1]),
     list.length ? [h("div", { class: "row", style: "margin-bottom:8px" }, pick("Script", list.map((x) => [x.name, x.name]), script, (v) => { script = v; render(); }), h("button", { class: "primary", disabled: now?.builtin, onclick: guard(async () => { await api("PUT", path(script), { source: source.value }); toast("Saved, the old version is kept"); }) }, "Save"), h("button", { onclick: copy }, "Save as copy"), h("button", { disabled: state().setup[scriptKind] === script, onclick: guard(async () => { await configure({ [scriptKind]: script }); toast(`The next run uses ${script}`); render(); }) }, "Use in next run")), now?.builtin && h("p", { class: "small muted" }, "Generated from the DBC, cannot be edited.") , source] : h("p", { class: "muted" }, "No script of this kind yet."))];
 }
-const busPage = async () => { busShape = null; signals = await api("GET", "/dbc"); setTimeout(updateBus);
-  return [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, "Messages on the bus"), h("button", { onclick: () => { const l = live.messages.filter(defOf), all = l.every((m) => busOpen.has(busKey(m))); l.forEach((m) => all ? busOpen.delete(busKey(m)) : busOpen.add(busKey(m))); updateBus(); } }, "Open or close all")),
-    h("p", { class: "small muted" }, `Open a message to see its signals, read with DBC revision ${signals.rev}.`), h("div", { id: "bus" }))]; };
+const busPage = () => busCard();
 // DBC: bytes as rows, bits 7 to 0 as columns, every signal as a coloured block with its name ----------
 let dbcView = "Layout", dbcMsg = null, dbcSig = null, dbcFind = "", bitSeen = {}, dbcNow = null;
 const TINT = [["#dceafa", "#2b6cb0"], ["#fde6d5", "#b4530a"], ["#dcf2e3", "#1f7a42"], ["#ebe2fa", "#6b42b8"], ["#fbe3ec", "#ad2f63"], ["#d8f1f1", "#13716f"], ["#f8efc9", "#8a6400"], ["#e6e9d8", "#5b6b21"]];
@@ -672,7 +728,7 @@ function followRun() {
   else if (!on && micRun && !micRun.done) { micRun.done = micRun.over = true; if (micJob?.kind === "run") { micClose(); micReport("ready"); } if (micText.startsWith("Recording")) micSay(""); }
 }
 async function record(sid) {
-  const run = micRun = { sid, over: false };
+  const run = micRun = { sid, over: false }, mine = micJob?.kind === "run";  // mine: started in this window
   try {
     if (micTest) endTest();
     if (micJob?.kind !== "run") await micOpen({ kind: "run" });  // started by an agent or in another window
@@ -683,7 +739,7 @@ async function record(sid) {
     const flush = () => { const v = values.splice(0), pcm = base64(pcm16(blocks.splice(0))); sending = sending.then(async () => { if (run.over) return; try { const { recording } = await api("POST", "/microphone/sound", { recorder: RECORDER, values: v, pcm }); if (!recording) run.over = true; } catch (e) { if (++failed === 3) { run.over = true; micSay(`Recording stopped: ${e.message}`, true); } } }); };
     job.heard = (x) => { if (run.over) return; values.push([x.t, x.level, x.level >= limit() ? x.tone : null]); blocks.push(x.samples); if (blocks.length >= 3) flush(); };
     micSay(`Recording run ${state().loop?.number ?? ""}`); micReport("recording");
-  } catch (e) { run.over = true; if (micJob?.kind === "run") micClose(); const text = micError(e); micSay(text, true); if (!text.startsWith("Another window")) micReport("error", text); }
+  } catch (e) { run.over = true; if (micJob?.kind === "run") micClose(); const text = micError(e); micSay(text, true); if (!text.startsWith("Another window") && (mine || e.name !== "NotAllowedError")) micReport("error", text); }
 }
 // Test without a run: listen for some seconds, then say what was heard and play it back
 const TEST = 8;
@@ -821,7 +877,7 @@ function connectLive() {
     if (view === "control") updateControls();
     watchBits();
     if (view === "main") updateMain();
-    if (view === "project" && $("bus")) updateBus();
+    if (view === "project" && $("bus") && bus?.live) { updateBus(); followBus(); }
   };
   ws.onclose = () => { $("subtitle").textContent = "No connection to the local service, retrying …"; setTimeout(connectLive, 2000); };
   let first = true; ws.addEventListener("message", () => { if (first && offline) reload().catch((e) => toast(e.message)); first = offline = false; }); ws.addEventListener("close", () => { offline = true; });

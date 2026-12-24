@@ -12,6 +12,7 @@ from .diag_script import IDENTIFY, STANDARD, writes
 from .bus import MODES, Bus, SlcanAdapter
 from .dbc_store import DbcStore
 from .diagnostics import Diagnostics
+from .traffic import Decoder, Traffic, traces, wanted
 from .emulator import SILENT, load_script, manual_script, parse_script, preview
 from .evidence import evidence
 from .findings import Findings
@@ -38,6 +39,7 @@ class App:
         self.bus = self.diag = self.run = self.session = None
         self.microphone = Microphone()
         self.agent_allowed = False
+        self._traffic, self._traffic_lock = None, threading.Lock()
         self._screens = 0
         self._bench = threading.Lock()
         self.port, self.bench = None, {}
@@ -303,6 +305,53 @@ class App:
             return cache.get(number)
         shown = self.dbc.describe(rev)
         return {"rev": shown["rev"], "messages": evidence(shown["messages"], self.findings.list(), revision)}
+
+    # Messages of the live bus or of a log ---------------------------------------
+    def _decoder(self, rev=None):
+        rev, db = self.dbc.load(rev)
+        return rev, Decoder(db)
+
+    def traffic(self, sid="live"):
+        """Every message with count, cycle and the range of its signals, read with the current DBC revision."""
+        if sid != "live":
+            rev, decoder = self._decoder()
+            traffic = Traffic(decoder)
+            if sid == self.session.id:
+                self.session.flush()
+            traffic.add(self.store.frames(sid))
+            return {"session": sid, "rev": rev, "messages": traffic.summary()}
+        with self._traffic_lock:
+            bus, rev = self.bus, self.dbc.history()[-1]["rev"]
+            key = (id(bus), bus.epoch, rev)
+            if not self._traffic or self._traffic["key"] != key:
+                self._traffic = {"key": key, "number": 0, "t": 0.0, "traffic": Traffic(self._decoder(rev)[1])}
+            kept, (new, gap) = self._traffic, bus.after(self._traffic["number"])
+            if gap and self.session.opened and new:  # not asked for a while, so the older ones only exist in the log
+                self.session.flush()
+                kept["traffic"].add(f for f in self.store.frames(self.session.id, kept["t"]) if f[0] < new[0][1].t)
+            kept["traffic"].add((f.t, f.sender, f.origin, f.can_id, f.ext, f.data) for _, f in new)
+            if new:
+                kept["number"], kept["t"] = new[-1][0], new[-1][1].t
+            return {"session": None, "rev": rev, "messages": kept["traffic"].summary()}
+
+    def traces(self, sid, names, last=None, max_points=1500):
+        """Course of chosen signals over time. `last`: only so many seconds before the newest frame."""
+        rev, decoder = self._decoder()
+        ids = [i for i, _ in wanted(decoder, names)]
+        if sid == "live":
+            memory = [(f.t, f.sender, f.origin, f.can_id, f.ext, f.data) for _, f in self.bus.after(0)[0]]
+            frames = memory
+            if self.session.opened:
+                self.session.flush()
+                start = memory[0][0] if memory else float("inf")
+                frames = [f for f in self.store.frames(self.session.id, 0.0, ids) if f[0] < start] + memory
+        else:
+            if sid == self.session.id:
+                self.session.flush()
+            frames = list(self.store.frames(sid, 0.0, ids))
+        if last and frames:
+            frames = [f for f in frames if f[0] >= frames[-1][0] - last]
+        return {"rev": rev, "signals": traces(decoder, frames, names, max_points)}
 
     # Run scripts ------------------------------------------------------------
     def _script(self, kind, name):

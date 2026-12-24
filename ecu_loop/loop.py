@@ -158,7 +158,7 @@ class LoopRun:
                                                      "off": sorted(net.muted | net.off), "scenario": {k: round(float(v), 2) for k, v in net.scenario.items()}})
         self._states, self._known = states, getattr(self, "_known", {}) | now
         first = self._first
-        self._report["faults"] = {"t": answer["t"], "first": list(first.values()), "now": list(now.values())}
+        self._report["faults"] = {"t": answer["t"], "first": list(first.values()), "now": list(now.values()), "untested": len(answer.get("untested", []))}
         self._report["dtcs"] = {"new": [now[c] for c in now.keys() - first.keys()], "gone": [first[c] for c in first.keys() - now.keys()],
                                 "remaining": [now[c] for c in now.keys() & first.keys()]}
 

@@ -29,6 +29,8 @@ CAN simulation, diagnostics, run scripts and measurement logging are separate mo
   the cyclic calls go on, so counters and checksums stay valid.
 - **Diagnostic scripts** run in their own thread and never delay the emulator. Writing requests outside `WRITES` are refused, and the human confirms
   `WRITES` at the start of each run.
+- **Messages on the bus** are evaluated by `traffic.py`, for the live bus and for a log alike: count, cycle, range of every signal. The live bus keeps its last 20,000
+  frames in memory and is evaluated step by step, older ones come from the log.
 - **Questions to the human** come from `prompts.py`. Diagnostic scripts wait with `diag.confirm` and `diag.ask`. Emulation and scenario scripts must not wait, there
   `net.confirm` and `net.ask` return None until the answer is there. Agents use `ask_human`. Only the human can answer. While a question is open the run is on hold.
 - **Projects** live in `private/workspace/<project>`: `project.json`, `dbc`, `scripts`, `sessions`, `readings.jsonl`, findings. The remembered interface is only offered,

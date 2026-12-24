@@ -148,7 +148,10 @@ class Diagnostics:
             body = response[3:]
             if len(body) % 4:
                 return {"result": "error", "text": "Length of the DTC list does not add up"}
-            out["dtcs"] = [self._dtc(int.from_bytes(body[i:i + 3], "big"), body[i + 3]) for i in range(0, len(body), 4)]
+            codes = [self._dtc(int.from_bytes(body[i:i + 3], "big"), body[i + 3]) for i in range(0, len(body), 4)]
+            # With mask FF an ECU also lists every code whose test has not run yet (only bits 4 and 6 set). That is no fault.
+            out["dtcs"] = [d for d in codes if d["status"] & ~0x50]
+            out["untested"] = [d for d in codes if not d["status"] & ~0x50]
         return out
 
     def _dtc(self, code, status):
