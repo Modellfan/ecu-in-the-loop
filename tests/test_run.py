@@ -354,3 +354,13 @@ def test_script_reads_what_the_ecu_sends(app):
     app.bus._received(m.frame_id, m.is_extended_frame, m.encode(signals, strict=False))
     assert run.received("Motion.Speed") == 33
     run.stop()
+
+
+def test_state_holds_the_last_read_fault_memory(app):
+    app.diag.fault_memory = None
+    r = app.diag.read_dtcs("human")
+    memory = app.state()["fault_memory"]
+    assert memory["t"] == r["t"] and memory["untested"] == len(r["untested"])
+    assert [(d["code"], d["active"]) for d in memory["codes"]] == [(d["code"], d["active"]) for d in r["dtcs"]]
+    app.diag.request("human", b"\x19\x02\x01")  # another mask lists only a part
+    assert app.state()["fault_memory"]["t"] == r["t"]

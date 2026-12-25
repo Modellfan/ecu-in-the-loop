@@ -145,21 +145,40 @@ function watched() {
   const d = signals?.messages.filter((m) => m.from_ecu) || [], find = (key) => { const m = d.find((x) => key.startsWith(x.name + ".")), s = m?.signals.find((x) => `${m.name}.${x.name}` === key); return s && { m, s }; };
   return state().watch.length ? state().watch.map((w) => ({ ...find(w.signal), ...w })).filter((x) => x.s) : d.flatMap((m) => m.signals.filter((s) => !/_(BZ|CRC)$/.test(s.name)).map((s) => ({ m, s, label: s.name }))).slice(0, 6);
 }
+const late = (m) => Date.now() / 1000 - m.t > Math.max(2, 4 * (m.period_ms || 500) / 1000);
+const put = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
 function updateLogger() {
   const box = $("logger"); if (!box) return;
-  const list = fromEcu(), now = Date.now() / 1000, late = (m) => now - m.t > Math.max(2, 4 * (m.period_ms || 500) / 1000), total = live.messages.reduce((a, m) => a + m.count, 0), facts = watched().map((w) => { const m = list.find((x) => x.id === w.m.id && Boolean(x.ext) === Boolean(w.m.ext)); return m && applies(w.s, w.m, bytesOf(m)) && [w, m]; }).filter(Boolean), unknown = list.filter((m) => !defOf(m));
+  const list = fromEcu(), now = Date.now() / 1000, total = live.messages.reduce((a, m) => a + m.count, 0), unknown = list.filter((m) => !defOf(m));
   $("logger-state").textContent = total ? `${fmt(total)} frame${total === 1 ? "" : "s"}, ${live.messages.length} message${live.messages.length === 1 ? "" : "s"}` : "nothing on the bus yet";
-  const shape = JSON.stringify([signals?.rev, list.map(busKey), facts.map(([w]) => w.signal || w.s.name)]);
+  const shape = JSON.stringify([signals?.rev, list.map(busKey)]);
   if (shape !== loggerShape) { loggerShape = shape;
-    box.replaceChildren(...[h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "The ECU reports")), facts.length ? facts.map(([w], i) => h("div", { class: "fact", title: `${w.m.name}.${w.s.name}${w.s.comment ? ": " + w.s.comment : ""}` }, h("span", {}, w.label), h("span", { class: "badge", "data-fact": i }))) : h("p", { class: "small muted", style: "margin:6px 0 0" }, list.length ? "None of its messages carries a signal known to the DBC." : "Nothing yet. An ECU that sends on its own appears here as soon as it is switched on.")),
-      list.length > 0 && h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "Messages of the ECU")), list.map((m) => h("div", { class: "fact" }, h("span", {}, h("i", { class: "pulse", "data-pulse": busKey(m) }), mono(hex(m.id, m.ext)), ` ${defOf(m)?.name || "not in the DBC"}`), h("span", { class: "small muted", "data-rate": busKey(m) })))),
+    box.replaceChildren(...[h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "Messages of the ECU")), list.length ? list.map((m) => h("div", { class: "fact" }, h("span", {}, h("i", { class: "pulse", "data-pulse": busKey(m) }), mono(hex(m.id, m.ext)), ` ${defOf(m)?.name || "not in the DBC"}`), h("span", { class: "small muted", "data-rate": busKey(m) }))) : h("p", { class: "small muted", style: "margin:6px 0 0" }, "Nothing yet. An ECU that sends on its own appears here as soon as it is switched on.")),
       unknown.length > 0 && h("p", { class: "small" }, badge(`${unknown.length} unknown`, "warn"), " not described in the DBC yet")].filter(Boolean)); }
-  const put = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
-  facts.forEach(([w, m], i) => { const el = box.querySelector(`[data-fact="${i}"]`), raw = rawOf(w.s, bytesOf(m)); put(el, w.values?.[raw] ?? plainText(valueOf(w.s, bytesOf(m)))); el.className = `badge ${late(m) ? "" : w.bad?.includes(raw) ? "bad" : w.good?.includes(raw) ? "ok" : "info"}`; });
   list.forEach((m) => { const k = CSS.escape(busKey(m)), gone = late(m); box.querySelector(`[data-pulse="${k}"]`)?.classList.toggle("on", !gone); put(box.querySelector(`[data-rate="${k}"]`), gone ? `silent for ${fmt(Math.round(now - m.t))} s` : m.period_ms ? `every ${fmt(Math.round(m.period_ms))} ms` : "once"); });
 }
+// What the ECU says about itself: the signals it sends on its own and the trouble codes it listed when it was last asked
+let reportsShape = null, faultsShape = null, faultsOpen = false;
+function updateReports() {
+  const box = $("reports"); if (!box) return;
+  const list = fromEcu(), facts = watched().map((w) => { const m = list.find((x) => x.id === w.m.id && Boolean(x.ext) === Boolean(w.m.ext)); return m && applies(w.s, w.m, bytesOf(m)) && [w, m]; }).filter(Boolean);
+  const shape = JSON.stringify([signals?.rev, list.length > 0, facts.map(([w]) => w.signal || w.s.name)]);
+  if (shape !== reportsShape) { reportsShape = shape;
+    box.replaceChildren(h("div", { class: "part-head" }, h("span", {}, "The ECU reports")), ...(facts.length ? facts.map(([w], i) => h("div", { class: "fact", title: `${w.m.name}.${w.s.name}${w.s.comment ? ": " + w.s.comment : ""}` }, h("span", {}, w.label), h("span", { class: "badge", "data-fact": i }))) : [h("p", { class: "small muted", style: "margin:6px 0 0" }, list.length ? "None of its messages carries a signal known to the DBC." : "Nothing yet. It appears here as soon as the ECU is switched on.")])); }
+  facts.forEach(([w, m], i) => { const el = box.querySelector(`[data-fact="${i}"]`), raw = rawOf(w.s, bytesOf(m)); put(el, w.values?.[raw] ?? plainText(valueOf(w.s, bytesOf(m)))); el.className = `badge ${late(m) ? "" : w.bad?.includes(raw) ? "bad" : w.good?.includes(raw) ? "ok" : "info"}`; });
+  const f = state().fault_memory, mute = state().mode === "listen", codes = JSON.stringify([f?.codes, f?.untested, mute]);
+  if (codes !== faultsShape) { faultsShape = codes;
+    const active = f?.codes.filter((d) => d.active) || [], stored = f ? f.codes.length - active.length : 0;
+    $("faults").replaceChildren(h("details", { open: faultsOpen, ontoggle: (e) => { faultsOpen = e.target.open; } },
+      h("summary", {}, h("span", {}, "Fault codes"), f ? badge(`${active.length} active`, active.length ? "bad" : "ok") : badge("not read yet")),
+      active.map((d) => h("div", { class: "fault", title: d.effect || "" }, h("b", {}, d.sae || d.code), h("span", {}, d.text ? plainText(d.text) : "not in the definitions"))),
+      f && !active.length && h("p", { class: "small muted" }, "No code is active."),
+      stored > 0 && h("p", { class: "small muted" }, `${stored} more stored, but not active.`),
+      h("div", { class: "row" }, h("span", { class: "small muted", id: "faults-read", style: "flex:1" }), h("button", { disabled: mute, title: mute ? "Listen only: the ECU may not be asked" : "Asks the ECU for its fault memory. Only reads", onclick: guard(async () => { const r = await uds("1902FF"); if (r.result !== "positive") toast(`Not read: ${r.text || "no answer"}`); }) }, "Read now")))); }
+  put($("faults-read"), f ? `Read at ${clock(f.t).slice(0, 8)}` : "");
+}
 async function main() {
-  [ports, scripts, show, signals] = await Promise.all([api("GET", "/ports"), api("GET", "/scripts"), api("GET", "/preview"), api("GET", "/dbc")]); loggerShape = null;
+  [ports, scripts, show, signals] = await Promise.all([api("GET", "/ports"), api("GET", "/scripts"), api("GET", "/preview"), api("GET", "/dbc")]); loggerShape = reportsShape = faultsShape = null;
   const s = state(), running = s.loop?.state === "running", set = s.setup;
   const edit = (kind) => h("button", { class: "link", onclick: () => { scriptKind = kind; script = set[kind]; goto("project", "Scripts"); } }, "Edit");
   const choose = (label, kind, none, art) => h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, label), edit(kind)), pick(label, [...(none ? [["", none]] : []), ...scripts[kind].map((x) => [x.name, x.name])], set[kind], async (v) => { await configure({ [kind]: v || null }); render(); }, { disabled: running }), art);
@@ -172,7 +191,7 @@ async function main() {
       h("div", { class: "tile emu" }, h("div", { class: "tile-head" }, icon("car"), h("div", {}, h("b", {}, "Vehicle emulator"), h("div", { class: "small muted", id: "flow-sent" }))),
         choose("Scenario", "scenario", "none", scenarioArt(show.scenario, show.diagnostic?.duration_s != null)), h("div", { class: "plus", "aria-hidden": "true" }, "on top of"), choose("Emulation script", "emulation", null, emulationArt(show.emulation)), h("div", { class: "part dbc-line" }, h("span", {}, "DBC"), h("b", {}, `revision ${s.dbc_rev}`), h("span", { class: "muted" }, `${show.messages} messages`), go("Open", "project", "DBC"))),
       h("div", { class: "tile diag" }, h("div", { class: "tile-head" }, icon("scope"), h("div", {}, h("b", {}, "Diagnostic manager"), h("div", { class: "small muted", id: "flow-faults" }))),
-        choose("Diagnostic script", "diagnostic", "none", diagnosticArt(show.diagnostic, end)), h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "ECU definitions")), variantPick(), h("p", { class: "small muted", style: "margin:6px 0 0" }, `${defs.dids.length} identifiers, ${defs.dtcs.length} trouble codes known`))),
+        choose("Diagnostic script", "diagnostic", "none", diagnosticArt(show.diagnostic, end)), h("div", { class: "part", id: "reports" }), h("div", { class: "faults", id: "faults" }), h("div", { class: "part" }, h("div", { class: "part-head" }, h("span", {}, "ECU definitions")), variantPick(), h("p", { class: "small muted", style: "margin:6px 0 0" }, `${defs.dids.length} identifiers, ${defs.dtcs.length} trouble codes known`))),
       h("div", { class: "tile logger" }, h("div", { class: "tile-head" }, icon("logger"), h("div", {}, h("b", {}, "CAN logger"), h("div", { class: "small muted", id: "logger-state" })), go("Live bus", "project", "Live bus")), h("div", { id: "logger" })),
       h("div", { class: "agent-wire" }), h("div", { class: "agent-wire" }), h("div", { class: "agent-wire third" }), instrumentsTile(), h("div", { class: "agent-wire mid" }), h("div", { class: "tile agent", id: "node-agent" }, h("div", { class: "tile-head" }, icon("agent"), h("div", {}, h("b", {}, "AI agent"), h("div", { class: "small muted" }, `adapts DBC r${s.dbc_rev}, scripts and findings, reads the instruments`))))),
     h("div", { id: "report" }), h("div", { id: "charts" })];
@@ -227,12 +246,12 @@ function updateMain(force) {
   if (!$("stage")) return;
   const s = state(), r = s.loop, on = r?.state === "running";
   if (drawnRunning !== on) { drawnRunning = on; reload().catch((e) => toast(e.message)); return; }  // choices lock during a run and open again after it
-  const ids = (x) => new Set(live.messages.filter((m) => m.sender.startsWith(x)).map((m) => m.id)), received = new Set(live.messages.filter((m) => m.sender === "bus" || m.sender.startsWith("ecu")).map((m) => m.id)).size, faults = r?.faults?.now, sends = on && r.script !== "silent" && !r.activity;
+  const ids = (x) => new Set(live.messages.filter((m) => m.sender.startsWith(x)).map((m) => m.id)), received = new Set(live.messages.filter((m) => m.sender === "bus" || m.sender.startsWith("ecu")).map((m) => m.id)).size, faults = s.fault_memory?.codes, sends = on && r.script !== "silent" && !r.activity;
   $("stage").classList.toggle("sending", sends); $("stage").classList.toggle("asking", on && Boolean(r.diagnostic)); $("node-agent").classList.toggle("on", on && r.actor.startsWith("agent"));
   $("flow-sent").textContent = sends ? `${ids("emulator").size - r.muted.length} messages running${r.muted.length ? `, off: ${r.muted.join(", ")}` : ""}` : on ? "sends nothing" : "ready";
-  updateLogger();
+  updateLogger(); updateReports();
   $("flow-received").textContent = `${received} message${received === 1 ? "" : "s"} received`;
-  $("flow-faults").replaceChildren(...(faults ? [badge(`${faults.filter((d) => d.active).length} active faults`, faults.some((d) => d.active) ? "bad" : "ok"), ` ${faults.length} stored`] : ["ready"]));
+  put($("flow-faults"), faults ? `${faults.filter((d) => d.active).length} active faults, ${faults.length} stored` : "ready");
   const x = on && !r.activity && r.duration_s ? r.t / r.duration_s * 200 : 0; document.querySelectorAll(".playhead").forEach((l) => { l.setAttribute("x1", x); l.setAttribute("x2", x); l.classList.toggle("on", x > 0); });
   const key = JSON.stringify([r?.number, r?.state, r?.checks, r?.faults, r?.diagnostic_error, r?.error, r?.listen, r?.identify, r?.timeline, r?.sounds, r?.answers, r?.results]);
   if (key !== lastRun || force || !$("report").childElementCount) { $("report").replaceChildren(...(r ? [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `Result of run ${r.number}`), h("button", { onclick: noteObservation }, "Note observation")), reportView(r))] : [])); if (r && !on && (key !== lastRun || !$("charts").childElementCount)) loopCharts().catch((e) => toast(e.message)); lastRun = key; }

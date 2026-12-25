@@ -513,5 +513,5 @@ class App:
         return {"port": self.port, "picked": self.picked, "bench": self.bench, "profile": p.id, "profile_name": self.projects[self.project]["name"], "ecu_name": p.data["name"], "profiles": self.names, "fictional": self.fictional, "variant": p.variant,
                 "variants": p.data["variants"], "transport": t, "watch": self.profile.data.get("watch", []), "tips": p.data.get("tips", {}), "project": self.project, "projects": self.projects, "setup": self.setup, "folder": str(self.workspace / self.project), "profile_folder": str(p.folder), "adapter": self.bus.adapter.name,
                 "simulated": self.bus.adapter.simulated, "mode": self.bus.mode, "adapter_note": self.bus.adapter.note, "adapter_error": self.bus.adapter.error, "agent_allowed": self.agent_allowed, "session": self.session.id,
-                "dbc_rev": self.dbc.history()[-1]["rev"], "loop": self.run.report if self.run else None, "instruments": {"microphone": self.microphone.status},
+                "dbc_rev": self.dbc.history()[-1]["rev"], "loop": self.run.report if self.run else None, "fault_memory": self.diag.fault_memory, "instruments": {"microphone": self.microphone.status},
                 "approvals": [a for a in self.diag.approvals.values()][-20:]}

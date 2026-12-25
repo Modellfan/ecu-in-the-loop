@@ -72,6 +72,7 @@ class Diagnostics:
         t = profile.data["transport"]
         self.bus, self.profile, self.timeout = bus, profile, timeout
         self.tp = IsoTp(bus, int(t["request_id"], 16), int(t["response_id"], 16), t["extended"])
+        self.fault_memory = None  # what the ECU last listed on this connection, whoever asked
         self.approvals = {}
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -123,6 +124,11 @@ class Diagnostics:
         result = self._interpret(payload, response)
         out = {"t": start, "actor": actor, "request": payload.hex(" ").upper(),
                "response": response.hex(" ").upper() if response else None, "ms": ms, "simulated": self.bus.adapter.simulated, **result}
+        if result["result"] == "positive" and payload == b"\x19\x02\xFF":
+            keep = ("code", "sae", "text", "effect", "active")
+            self.fault_memory = {"t": start, "codes": [{k: d[k] for k in keep} for d in result["dtcs"]], "untested": len(result["untested"])}
+        elif result["result"] == "positive" and payload[0] == 0x14:
+            self.fault_memory = None  # cleared, so what was read before no longer holds
         if self.bus.session:
             self.bus.session.uds(start, actor, out["request"], out["response"], ms, result)
         return out
