@@ -138,6 +138,15 @@ class LoopRun:
     def activity(self, text):
         self._report["activity"] = text
 
+    def received(self, key):
+        message, _, name = key.partition(".")
+        m = self.emulator.net._db.get_message_by_name(message)
+        frames = [s["frame"] for (can_id, ext, _), s in self.bus.stats.copy().items() if (can_id, ext) == (m.frame_id, m.is_extended_frame) and s["frame"].dir == "rx"]
+        if not frames:
+            return None
+        newest = max(frames, key=lambda f: f.t)
+        return m.decode(newest.data, decode_choices=False, allow_truncated=True).get(name)
+
     def result(self, text, ok):
         self._report["results"] = [*self._report["results"], {"t": round(self.emulator.net.t, 1), "text": text, "ok": ok}]
         self.log("diagnostic script", "result", text=text, ok=ok)

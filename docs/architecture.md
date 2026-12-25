@@ -31,7 +31,7 @@ CAN simulation, diagnostics, run scripts and measurement logging are separate mo
   `WRITES` at the start of each run.
 - **Messages on the bus** are evaluated by `traffic.py`, for the live bus and for a log alike: count, cycle, range of every signal. The live bus keeps its last 20,000
   frames in memory and is evaluated step by step, older ones come from the log.
-- **Checks by a diagnostic script**: `diag.codes()` tells passed, active and untested codes apart, `diag.sending` and `diag.signal` change what is sent,
+- **Checks by a diagnostic script**: `diag.codes()` tells passed, active and untested codes apart, `diag.received` gives a signal the ECU sent, `diag.sending` and `diag.signal` change what is sent,
   `diag.result` adds a line to the result, `diag.end` ends the run.
 - **Questions to the human** come from `prompts.py`. Diagnostic scripts wait with `diag.confirm` and `diag.ask`. Emulation and scenario scripts must not wait, there
   `net.confirm` and `net.ask` return None until the answer is there. Agents use `ask_human`. Only the human can answer. While a question is open the run is on hold.

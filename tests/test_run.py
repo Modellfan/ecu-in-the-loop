@@ -343,3 +343,14 @@ def test_codes_tell_untested_from_passed(app):
     answer = app.diag._interpret(bytes.fromhex("1902FF"), bytes.fromhex("5902FF 400002 09 10000A 10 100001 50 100002 28".replace(" ", ""))) | {"t": 0}
     run = SimpleNamespace(diag=SimpleNamespace(read_dtcs=lambda actor: answer), faults_read=lambda r: None)
     assert Diag(run).codes() == {"0x400002": "active", "0x100002": "stored", "0x10000A": "untested", "0x100001": "untested"}
+
+
+def test_script_reads_what_the_ecu_sends(app):
+    app.start_loop("human", "manual", diagnostic=None)
+    run = app.run
+    assert run.received("Motion.Speed") is None  # our own frames do not count
+    m = run.emulator.net._db.get_message_by_name("Motion")
+    signals = {s.name: s.minimum or 0 for s in m.signals} | {"Speed": 33}
+    app.bus._received(m.frame_id, m.is_extended_frame, m.encode(signals, strict=False))
+    assert run.received("Motion.Speed") == 33
+    run.stop()

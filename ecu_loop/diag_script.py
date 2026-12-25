@@ -164,6 +164,10 @@ class Diag:
         """Sets "Message.Signal" of the emulation like a scenario does, None hands it back. Values set by hand win."""
         self._run.emulator.net.set(key, value)
 
+    def received(self, key):
+        """Latest raw meaning of "Message.Signal" from a message the ECU sent on its own, None if it has not come in this run."""
+        return self._run.received(key)
+
     def sending(self, message, on):
         """Switches a message of the emulation off or on. Used in start(), it is off from the very first frame."""
         self._run.emulator.net.sending(message, on)
