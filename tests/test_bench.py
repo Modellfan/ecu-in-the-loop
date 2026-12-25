@@ -194,3 +194,27 @@ def test_port_that_cannot_be_opened_leaves_the_app_usable(app, monkeypatch):
         app.connect("human", "demo", port="COM_TEST")
     assert app.state()["simulated"] and app.uds("human", b"\x22\xf1\x89")["result"] == "positive"
     assert app.setup["port"] == "COM_TEST"  # still the interface of the project
+
+
+def test_adapter_writes_one_frame_at_a_time():
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    import can
+    a = SlcanAdapter.__new__(SlcanAdapter)
+    a.listen_only, a._can, a._sending = False, can, threading.Lock()
+    busy, clashes, sent = [], [], []
+
+    def write(message):
+        clashes.extend(busy)
+        busy.append(1)
+        time.sleep(0.002)
+        busy.pop()
+        sent.append(message.arbitration_id)
+    a._bus = SimpleNamespace(send=write)
+    frame = SimpleNamespace(can_id=1, ext=False, data=b"\0")
+    threads = [threading.Thread(target=lambda: [a.send(frame) for _ in range(20)]) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(sent) == 40 and not clashes

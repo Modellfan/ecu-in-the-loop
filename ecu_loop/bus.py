@@ -133,6 +133,7 @@ class SlcanAdapter:
         self.name = f"{'CANable' if canable else 'SLCAN'} on {port}, {bitrate // 1000} kbit/s"
         self.listen_only = listen_only
         self._can = can
+        self._sending = threading.Lock()
         self._bus = Channel(channel=port, bitrate=bitrate, listen_only=listen_only, sleep_after_open=0.5)
         self._run = True
 
@@ -152,7 +153,9 @@ class SlcanAdapter:
     def send(self, frame):
         if self.listen_only:
             raise PermissionError("The adapter is in listen-only mode")
-        self._bus.send(self._can.Message(arbitration_id=frame.can_id, is_extended_id=frame.ext, data=frame.data))
+        message = self._can.Message(arbitration_id=frame.can_id, is_extended_id=frame.ext, data=frame.data)
+        with self._sending:  # pyserial shares one overlapped write on Windows: emulator and diagnostics at once blocked each other for up to 0.3 s
+            self._bus.send(message)
 
     def close(self):
         self._run = False
