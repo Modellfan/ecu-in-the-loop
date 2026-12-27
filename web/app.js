@@ -311,8 +311,7 @@ function codingEditor(d, read) {
   const row = (f) => {
     const cur = curHex ? getF(f) : null, opts = f.options;
     let ctrl;
-    if ((f.length || 8) === 1 && opts) { const cb = h("input", { type: "checkbox", "aria-label": fieldLabel(f.name), checked: cur === 1, onchange: () => setF(f, cb.checked ? 1 : 0) }); ctrl = h("label", { class: "cb" }, cb, h("span", {}, (opts["1"] || "on") + " / " + (opts["0"] || "off"))); }
-    else if (opts) ctrl = pick(fieldLabel(f.name), Object.entries(opts).map(([v, tx]) => [v, v + " \u00b7 " + tx]), String(cur ?? ""), (v) => setF(f, parseInt(v)));
+    if (opts) ctrl = pick(fieldLabel(f.name), Object.entries(opts).map(([v, tx]) => [v, v + " \u00b7 " + tx]), String(cur ?? ""), (v) => setF(f, parseInt(v)));
     else { const inp = h("input", { type: "number", min: 0, max: (1 << (f.length || 8)) - 1, value: cur ?? 0, class: "mono", style: "width:5em", oninput: () => setF(f, parseInt(inp.value) || 0) }); ctrl = inp; }
     const bits = f.length ? "bit " + (f.bit || 0) + (f.length > 1 ? "\u2013" + ((f.bit || 0) + f.length - 1) : "") : "";
     return h("div", { class: "cfield" }, h("span", { class: "cname", title: f.name }, fieldLabel(f.name)), ctrl, h("small", { class: "muted mono" }, bits));
