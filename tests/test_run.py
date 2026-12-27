@@ -106,7 +106,7 @@ def test_writing_diagnostic_script_needs_the_human(client, app):
 
 @pytest.mark.parametrize("source,text", [
     ('def start(diag):\n    diag.request("14FFFFFF")\n@every(1000)\ndef a(diag): pass', "not listed in WRITES"),
-    ('WRITES = ["2701"]\n@every(1000)\ndef a(diag): pass', "blocked")])
+    ('WRITES = ["3101FF00"]\n@every(1000)\ndef a(diag): pass', "blocked")])
 def test_undeclared_or_blocked_writes_are_refused(app, source, text):
     app.save_script("human", "sneaky", "from ecu_loop.emulator import every\n" + source, "diagnostic")
     if text == "blocked":
@@ -364,3 +364,17 @@ def test_state_holds_the_last_read_fault_memory(app):
     assert [(d["code"], d["active"]) for d in memory["codes"]] == [(d["code"], d["active"]) for d in r["dtcs"]]
     app.diag.request("human", b"\x19\x02\x01")  # another mask lists only a part
     assert app.state()["fault_memory"]["t"] == r["t"]
+
+
+def test_writes_stub_authorises_only_requests_that_begin_with_it():
+    """A short WRITES entry like "2722" covers a key whose bytes are known only at run time, nothing else."""
+    from ecu_loop.diag_script import Diag
+    sent = []
+    run = SimpleNamespace(diag=SimpleNamespace(request=lambda who, payload, human: sent.append(payload.hex().upper())))
+    diag = Diag(run, allowed=["2722", "2E060084"])
+    diag.request("2722D4503E62")  # a security key: allowed by the stub
+    diag.request("2E060084")      # exact value: allowed
+    assert sent == ["2722D4503E62", "2E060084"]
+    for refused in ("2723AABB", "2E0600C5", "2724"):  # other sub-function, other value, a key stub not declared
+        with pytest.raises(PermissionError):
+            diag.request(refused)

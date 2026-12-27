@@ -30,8 +30,8 @@ def test_decode_scaling_sign_bits_and_short():
     assert decode(f, b"\x01")[0]["error"]
 
 
-@pytest.mark.parametrize("hexa,stage", [("22F190", "read"), ("1902FF", "read"), ("1003", "read"), ("1002", "blocked"), ("2701", "blocked"),
-                                        ("34", "blocked"), ("2E060001", "write"), ("14FFFFFF", "write"), ("31010205", "write"), ("1101", "write"), ("85", "blocked"), ("3101FF00", "blocked"), ("31010202", "blocked"), ("1083", "read"), ("1082", "blocked")])
+@pytest.mark.parametrize("hexa,stage", [("22F190", "read"), ("1902FF", "read"), ("1003", "read"), ("1002", "blocked"), ("2701", "write"), ("2703", "write"), ("2702", "write"), ("2722", "write"),
+                                        ("34", "blocked"), ("2E060001", "write"), ("14FFFFFF", "write"), ("31010205", "write"), ("1101", "write"), ("8502", "write"), ("280301", "write"), ("3101FF00", "blocked"), ("31010202", "blocked"), ("1083", "read"), ("1082", "blocked")])
 def test_levels(hexa, stage):
     assert level(bytes.fromhex(hexa)) == stage
 
@@ -69,7 +69,7 @@ def test_agent_write_waits_for_human(client):
 def test_denied_and_blocked_never_reach_bus(client, app):
     asked = client.post("/api/uds", json={"request": "14FFFFFF"}, headers=client.agent).json()
     client.post(f"/api/approvals/{asked['approval']['id']}", json={"approve": False}, headers=client.human)
-    assert client.post("/api/uds", json={"request": "2701", "confirmed": True}, headers=client.human).status_code == 403
+    assert client.post("/api/uds", json={"request": "3101FF00", "confirmed": True}, headers=client.human).status_code == 403
     assert not [f for f in app.bus.recent if f.sender == "diagnostics"]
 
 

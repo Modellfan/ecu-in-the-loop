@@ -32,7 +32,15 @@ def level(payload):
     sid, sub = payload[0], payload[1] & 0x7F if len(payload) > 1 else None
     if sid in (0x22, 0x19, 0x3E) or (sid == 0x10 and sub in (0x01, 0x03)):
         return "read"
-    if sid in (0x2E, 0x2F, 0x31, 0x14, 0x11):
+    if sid in (0x2E, 0x2F, 0x31, 0x14, 0x11, 0x85, 0x28):
+        # write and routine services, plus ControlDTCSetting (0x85) and CommunicationControl (0x28), which VW
+        # coding sequences use as preconditions before a 0x2E write; all gated like a write (declared + confirmed).
+        return "write"
+    if sid == 0x27:
+        # SecurityAccess (seed request, odd sub-function, and key send, even sub-function) is gated like a
+        # write: it must be declared in the script's WRITES and confirmed by the human when the run starts.
+        # The coding script sends a key only once and never retries, which is what guards against a
+        # wrong-key lockout; programming/flashing (0x34, 0x36, blocked routines) stays blocked below.
         return "write"
     return "blocked"
 

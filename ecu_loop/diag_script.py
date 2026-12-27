@@ -88,7 +88,11 @@ class Diag:
         """Any UDS request as hex. Writing ones only if they are listed in WRITES and were confirmed."""
         payload = clean(request)
         write = level(payload) != "read"
-        if write and payload.hex().upper() not in self._allowed:
+        # A WRITES entry authorises its own request and any request that begins with it, so a short stub
+        # like "2722" (send a security key) covers a key whose bytes are only known at run time. Scripts
+        # that need one exact value still declare the whole request, which then matches only itself.
+        hexa = payload.hex().upper()
+        if write and not any(hexa == a or hexa.startswith(a) for a in self._allowed):
             raise PermissionError(f"{request} changes the ECU and is not listed in WRITES")
         return self._run.diag.request("diagnostic script", payload, human=write)
 
