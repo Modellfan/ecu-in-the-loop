@@ -10,7 +10,8 @@ You work in a web app, an AI agent works through the same interface, and everyth
 
 ## Status
 
-Tested against a built-in virtual ECU (`profiles/demo`, fictional). **Not yet tested with a real CAN adapter or a real ECU.**
+Tested against a built-in virtual ECU (`profiles/demo`, fictional). First runs on a real bus have taken place; most requirements are
+not yet verified on real hardware, see [REQUIREMENTS.md](REQUIREMENTS.md).
 
 | Page | What it does |
 |---|---|
@@ -64,8 +65,8 @@ claude mcp add ecu-loop -- /path/to/ecu-in-the-loop/.venv/Scripts/ecu-loop-mcp
 ```
 
 The agent can read, revise the DBC, write scripts, start and hold runs, set signals and record findings. Writing UDS services wait for
-your approval in the web app. On a real bus you also allow the agent once per connection. Security access and flash programming
-are blocked for everybody.
+your approval in the web app. On a real bus you also allow the agent once per connection. Security access counts as
+writing. Flash programming is blocked for everybody.
 
 ## Your own ECU
 

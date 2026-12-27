@@ -1,8 +1,8 @@
 """UDS over ISO-TP with protection levels and approval.
 
 Level "read"    is open to everyone.
-Level "write"   needs approval by the human in the user interface.
-Level "blocked" is not implemented (security access, programming, flashing).
+Level "write"   needs approval by the human in the user interface (includes security access).
+Level "blocked" is never sent (programming, flashing).
 """
 import itertools
 import queue
@@ -30,8 +30,14 @@ def level(payload):
     if payload[0] == 0x31 and int.from_bytes(payload[2:4], "big") in BLOCKED_ROUTINES:
         return "blocked"
     sid, sub = payload[0], payload[1] & 0x7F if len(payload) > 1 else None
-    if sid in (0x22, 0x19, 0x3E) or (sid == 0x10 and sub in (0x01, 0x03)):
+    if sid in READ_ONLY or (sid == 0x10 and sub in (0x01, 0x03)):
         return "read"
+    if sid == 0x10 and sub in (0x40, 0x4F):
+        # VW EndOfLine (0x40) and Development (0x4F) diagnostic sessions: this ECU's coding (0x2E to
+        # 0x0600) is allowed in EndOfLine/Development per the ODX state model, so a coding run may need
+        # to enter one of them. Gated like a write (declared in WRITES + confirmed by the human).
+        # ECU programming session (0x02) stays blocked (falls through to "blocked" below).
+        return "write"
     if sid in (0x2E, 0x2F, 0x31, 0x14, 0x11, 0x85, 0x28):
         # write and routine services, plus ControlDTCSetting (0x85) and CommunicationControl (0x28), which VW
         # coding sequences use as preconditions before a 0x2E write; all gated like a write (declared + confirmed).

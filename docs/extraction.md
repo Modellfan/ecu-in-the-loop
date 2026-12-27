@@ -36,7 +36,7 @@ python tools/build_catalogue.py DUMPS BASE_POOL private/knowledge/v003 \
   --profile private/profiles/my_ecu --profile-id my_ecu --name "My ECU" --routing routing.json
 ```
 
-A usable profile also needs `start.dbc` and `runs/*.py`.
+A usable profile also needs `start.dbc` and scripts in `scripts/emulation`.
 
 ## What the catalogue contains
 

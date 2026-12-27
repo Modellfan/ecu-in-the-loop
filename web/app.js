@@ -70,7 +70,6 @@ function connectReal(port) {
   const s = state();
   ask(`Connect ${port}?`, h("div", {}, "The app only listens at first. Please check:", lines(["The ECU is on an isolated bench, not in a vehicle.", "Bench power supply with current limit, common ground with the adapter.", "CAN high to CAN high, CAN low to CAN low. With power off 60 ohm between them.", `Bit rate of this ECU: ${(s.transport.bitrate || 500000) / 1000} kbit/s.`])), "Connect, listen only", step("connect", () => connect(s.project, port, "listen")));
 }
-const portName = (p) => { const x = ports.find((q) => q.port === p); return x ? `${x.text} (${x.port})` : p; };
 // Virtual ECU or real bus. Opened from the header, so it is in reach on every page.
 async function chooseConnection() {
   ports = await api("GET", "/ports");
@@ -350,7 +349,7 @@ async function diagnostics() {
   const input = h("input", { class: "mono", placeholder: "22 F1 9E", "aria-label": "UDS request as hex", style: "flex:1", value: rawText, oninput: () => { rawText = input.value; } }), rawBox = h("div", { class: "answer" }, got[clean(rawText)] && answerView(got[clean(rawText)]));
   return [accessNote(["Output tests"].includes(sub) ? "full" : mute ? "read" : "full", mute ? "Nothing can be read." : "Output tests and writing are locked."),
     h("div", { class: "tabs" }, Object.keys(groups).map((g) => h("button", { class: g === sub && "active", onclick: () => { sub = g; render(); } }, g))), body,
-    h("details", { class: "card", open: Boolean(rawText) }, h("summary", {}, "Own request for unknown identifiers"), h("div", { class: "row", style: "margin-top:8px" }, input, h("button", { disabled: mute, onclick: guard(async () => { const v = clean(input.value); if (!/^([0-9A-F]{2})+$/.test(v)) throw new Error("Please enter complete hex bytes"); const send = async (c) => { const r = await uds(v, c); rawBox.replaceChildren(...answerView(r), ...(r.dtcs || []).map((d) => dtcView(d))); }; return /^(22|19|3E|10)/.test(v) ? send(false) : confirmSend(v, send); }) }, "Send")), rawBox, h("p", { class: "muted small" }, "Security access and programming are blocked."))];
+    h("details", { class: "card", open: Boolean(rawText) }, h("summary", {}, "Own request for unknown identifiers"), h("div", { class: "row", style: "margin-top:8px" }, input, h("button", { disabled: mute, onclick: guard(async () => { const v = clean(input.value); if (!/^([0-9A-F]{2})+$/.test(v)) throw new Error("Please enter complete hex bytes"); const send = async (c) => { const r = await uds(v, c); rawBox.replaceChildren(...answerView(r), ...(r.dtcs || []).map((d) => dtcView(d))); }; return /^(22|19|3E|10)/.test(v) ? send(false) : confirmSend(v, send); }) }, "Send")), rawBox, h("p", { class: "muted small" }, "Programming is blocked. Security access needs your confirmation."))];
 }
 let rawText = "";
 const confirmSend = (v, send) => ask("Send writing service", v, "Send", () => send(true), true);
