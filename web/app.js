@@ -298,6 +298,32 @@ function readingNote(group) {
   const r = readings[group]; if (!r) return h("p", { class: "small muted", style: "margin:6px 0 0" }, "Read all also saves the values with their meaning under Runs.");
   return h("p", { class: "small", style: "margin:6px 0 0" }, badge("saved", "ok"), ` ${r.values.length} values at ${clock(r.t).slice(0, 8)}. `, !r.compared_with ? "First record of this kind. " : r.changed.length ? h("b", {}, `Changed since the last record: ${r.changed.map((c) => `${c.name} ${c.before} → ${c.now}`).join(", ")}. `) : "No change since the last record. ", h("button", { class: "link", onclick: () => { sessionId = r.session; goto("runs"); } }, "Open"));
 }
+const fieldLabel = (s) => s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+function codingEditor(d, read) {
+  const resp = got[read(d)]?.response, curHex = resp ? resp.slice(9).replace(/\s+/g, "") : null;
+  const need = Math.max(1, ...d.fields.map((f) => (f.byte || 0) + Math.ceil(((f.length || 8) + (f.bit || 0)) / 8)));
+  const len = Math.max(need, curHex ? curHex.length / 2 : 0);
+  const work = Array.from({ length: len }, (_, i) => (curHex ? parseInt(curHex.substr(i * 2, 2), 16) || 0 : 0));
+  const getF = (f) => (work[f.byte || 0] >> (f.bit || 0)) & ((1 << (f.length || 8)) - 1);
+  const out = h("b", { class: "mono", id: "coding-result-" + d.id });
+  const refresh = () => { out.textContent = "0x" + work.map((b) => b.toString(16).toUpperCase().padStart(2, "0")).join(" "); };
+  const setF = (f, v) => { const sh = f.bit || 0, mask = ((1 << (f.length || 8)) - 1) << sh; work[f.byte || 0] = (work[f.byte || 0] & ~mask) | ((v << sh) & mask); refresh(); };
+  const row = (f) => {
+    const cur = curHex ? getF(f) : null, opts = f.options;
+    let ctrl;
+    if ((f.length || 8) === 1 && opts) { const cb = h("input", { type: "checkbox", "aria-label": fieldLabel(f.name), checked: cur === 1, onchange: () => setF(f, cb.checked ? 1 : 0) }); ctrl = h("label", { class: "cb" }, cb, h("span", {}, (opts["1"] || "on") + " / " + (opts["0"] || "off"))); }
+    else if (opts) ctrl = pick(fieldLabel(f.name), Object.entries(opts).map(([v, tx]) => [v, v + " \u00b7 " + tx]), String(cur ?? ""), (v) => setF(f, parseInt(v)));
+    else { const inp = h("input", { type: "number", min: 0, max: (1 << (f.length || 8)) - 1, value: cur ?? 0, class: "mono", style: "width:5em", oninput: () => setF(f, parseInt(inp.value) || 0) }); ctrl = inp; }
+    const bits = f.length ? "bit " + (f.bit || 0) + (f.length > 1 ? "\u2013" + ((f.bit || 0) + f.length - 1) : "") : "";
+    return h("div", { class: "cfield" }, h("span", { class: "cname", title: f.name }, fieldLabel(f.name)), ctrl, h("small", { class: "muted mono" }, bits));
+  };
+  refresh();
+  const write = () => ask("Write coding", `${d.name} (${d.id}) \u2192 ${out.textContent}. ${curHex ? "Value now: 0x" + curHex.toUpperCase() + "." : "Not read yet, so you could not go back."}${d.warning ? " " + d.warning : ""}`, "Write",
+    async () => { const hex = work.map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase(); const w = await uds("2E" + d.id.slice(2) + hex, true); if (w.result !== "positive") toast(`Not written: ${w.text}`); await uds(read(d)); }, true);
+  return h("div", { class: "coding-editor" }, !curHex && h("p", { class: "small muted" }, "Read first to preselect the current values."),
+    h("div", { class: "coding-grid" }, d.fields.map(row)),
+    h("div", { class: "row coding-result" }, h("span", { class: "muted small" }, "Result "), out, h("button", { class: "danger", disabled: state().mode !== "full", onclick: write }, "Write")));
+}
 async function diagnostics() {
   got = { ...got, ...await api("GET", "/answers") };
   const groups = { Measurements: [], Identification: [], "Fault memory": null, "Output tests": null, Coding: [] };
@@ -308,9 +334,10 @@ async function diagnostics() {
   let body;
   if (groups[sub]) body = card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, `${groups[sub].length} identifiers`),
     h("button", { class: "primary", id: "read-all", disabled: mute || Boolean(progress), onclick: guard(() => readAll(sub, groups[sub], read)) }, progress ? "Reading " + progress : "Read all")), readingNote(sub),
-    groups[sub].map((d) => h("div", { class: "item did" }, h("div", {}, d.name, " ", d.status !== "source_verified" && evidence(d.status), h("br"), h("small", { class: "muted mono" }, d.id)), h("div", {}, answer(read(d)), d.writable && got["2E" + d.id.slice(2)]),
+    groups[sub].map((d) => { const hasEditor = sub === "Coding" && d.writable && d.fields && (d.fields.length > 1 || d.fields.some((f) => f.options)); return h("div", { class: "item did" + (hasEditor ? " coded" : "") }, h("div", {}, d.name, " ", d.status !== "source_verified" && evidence(d.status), h("br"), h("small", { class: "muted mono" }, d.id)), h("div", {}, answer(read(d)), d.writable && got["2E" + d.id.slice(2)]),
       h("div", { class: "row" }, h("button", { disabled: mute, onclick: guard(() => uds(read(d))) }, "Read"),
-        sub === "Coding" && d.writable && h("button", { class: "danger", disabled: locked, onclick: () => { const v = prompt(`New value for ${d.name} as hex`); if (v) ask("Write coding", `${d.name} (${d.id}) will be set to ${v}. ${got[read(d)]?.response ? "Value now: " + got[read(d)].response.slice(9) + "." : "The old value has not been read yet, so you could not go back."}${d.warning ? " Warning: " + d.warning : ""}`, "Write", async () => { const w = await uds("2E" + d.id.slice(2) + v, true); if (w.result !== "positive") toast(`Not written: ${w.text}`); await uds(read(d)); }, true); } }, "Write")))));
+        sub === "Coding" && d.writable && !hasEditor && h("button", { class: "danger", disabled: locked, onclick: () => { const v = prompt(`New value for ${d.name} as hex`); if (v) ask("Write coding", `${d.name} (${d.id}) will be set to ${v}. ${got[read(d)]?.response ? "Value now: " + got[read(d)].response.slice(9) + "." : "The old value has not been read yet, so you could not go back."}${d.warning ? " Warning: " + d.warning : ""}`, "Write", async () => { const w = await uds("2E" + d.id.slice(2) + v, true); if (w.result !== "positive") toast(`Not written: ${w.text}`); await uds(read(d)); }, true); } }, "Write")),
+      hasEditor && codingEditor(d, read)); }))
   else if (sub === "Fault memory") { const r = got["1902FF"], clear = got["14FFFFFF"];
     body = [card(null, h("div", { class: "row" }, h("h3", { style: "flex:1;margin:0" }, r?.dtcs ? `${r.dtcs.length} stored, ${r.dtcs.filter((d) => d.active).length} active` : "Fault memory"), h("button", { class: "primary", disabled: mute, onclick: guard(async () => { await uds("1902FF"); render(); }) }, "Read"),
       h("button", { class: "danger", disabled: locked, onclick: () => ask("Clear fault memory", "All entries and their environment data will be lost in the ECU.", "Clear", async () => { const c = await uds("14FFFFFF", true); toast(c.result === "positive" ? "Fault memory cleared" : `Not cleared: ${c.text || "no answer"}`); await uds("1902FF"); render(); }, true) }, "Clear")),

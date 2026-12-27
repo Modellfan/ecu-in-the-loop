@@ -79,3 +79,6 @@ switch it off with `crc=False` to try a wrong one.
 ### DEC-022 – Instruments, with the microphone as the first one
 Owner, 2026-12: more bench hardware, first the microphone to record and evaluate the sound, also for the AI agent. It starts with Play and has a test of its own.
 Proposed: the name Instruments; the switch stays with the human, because a microphone also hears the room; agents get values, evaluation and the file.
+
+### DEC-023 – Coding field editor reads its options from the profile
+Proposed, 2026-12: the coding page renders each bitfield of a coding identifier as a control. Field layout (byte, bit, length) and the named values come from the profile's field definitions, not from code, so the editor is generic and the manufacturer labels stay in the private profile. A one-bit field becomes a checkbox, a field with several named values a dropdown; the result is shown as hex and written through the existing confirmed path. Alternative: a fixed per-ECU form in code, rejected because it would hard-code vendor labels and would not generalise.
